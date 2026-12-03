@@ -17,6 +17,7 @@ namespace Akka.Persistence.RavenDb
         public readonly Version? HttpVersion;
         public readonly bool DisableTcpCompression;
         public readonly TimeSpan SaveChangesTimeout;
+        public readonly TimeSpan HealthCheckTimeout;
         public readonly Action<DocumentConventions>? ModifyDocumentConventions;
 
         /// <summary>
@@ -37,6 +38,7 @@ namespace Akka.Persistence.RavenDb
             
             DisableTcpCompression = config.GetBoolean("disable-tcp-compression");
             SaveChangesTimeout = config.GetTimeSpan("save-changes-timeout", TimeSpan.FromSeconds(30));
+            HealthCheckTimeout = config.GetTimeSpan("health-check-timeout", TimeSpan.FromSeconds(5));
 
             var setup = GetSetup(system);
 

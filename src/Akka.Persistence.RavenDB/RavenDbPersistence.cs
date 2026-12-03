@@ -2,7 +2,9 @@
 using Akka.Configuration;
 using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Journal.Types;
+using Nito.AsyncEx;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Exceptions;
 using Raven.Client.Exceptions.Database;
@@ -174,6 +176,38 @@ namespace Akka.Persistence.RavenDb
             }
 
             return new Status.Failure(new Exception($"Waited too long for indexes to be created."));
+        }
+
+        // Probes the database with a cheap request. When it answers, the circuit breaker result is kept,
+        // so a breaker opened by failed writes still reports Degraded.
+        public async Task<PersistenceHealthCheckResult> CheckHealthAsync(PersistenceHealthCheckResult circuitBreakerResult, CancellationToken cancellationToken)
+        {
+            using var cts = GetReadCancellationTokenSource(Configuration.HealthCheckTimeout, cancellationToken);
+            Task? probe = null;
+            try
+            {
+                probe = Instance.Maintenance.SendAsync(new GetStatisticsOperation(), cts.Token);
+
+                // The client's first topology update ignores the token and has its own 15s timeout,
+                // so stop waiting when the token is cancelled instead of relying on the request to stop
+                await probe.WaitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // Observe the abandoned probe's failure, so it doesn't surface as an unobserved task exception
+                probe?.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+
+                // Any failure means the plugin can't use its database: server down, timeout, missing or disabled database, or no access
+                return new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
+                    $"RavenDB database '{Configuration.Name}' is unavailable", e, circuitBreakerResult.Data);
+            }
+
+            // Built with the constructor: a 'with' expression calls the init setter, which fails to bind at runtime
+            // (MissingMethodException) because Akka.Persistence targets netstandard2.0 with a polyfilled IsExternalInit
+            return circuitBreakerResult.Status == PersistenceHealthStatus.Healthy
+                ? new PersistenceHealthCheckResult(PersistenceHealthStatus.Healthy,
+                    $"RavenDB database '{Configuration.Name}' is available", Data: circuitBreakerResult.Data)
+                : circuitBreakerResult;
         }
 
         public string GetEventMetadataId(string persistenceId) => $"{EventsMetadataCollection}/{persistenceId}";
