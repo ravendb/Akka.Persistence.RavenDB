@@ -70,6 +70,13 @@ namespace Akka.Persistence.RavenDb.Snapshot
                     Context.Stop(Self);
                     break;
 
+                // Answer health checks right away: a stashed one would wait for the whole initialization,
+                // and would never be answered if it fails
+                case CheckSnapshotStoreHealth _:
+                    Sender.Tell(new SnapshotStoreHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
+                        $"RavenDB snapshot store is still initializing database '{_configuration.Name}'")));
+                    break;
+
                 default:
                     // By default, stash all received messages while we're waiting for the
                     // Initialize method.
@@ -77,6 +84,12 @@ namespace Akka.Persistence.RavenDb.Snapshot
                     break;
             }
             return true;
+        }
+
+        public override async Task<PersistenceHealthCheckResult> CheckHealthAsync(CancellationToken cancellationToken = default)
+        {
+            var circuitBreakerResult = await base.CheckHealthAsync(cancellationToken).ConfigureAwait(false);
+            return await _store.CheckHealthAsync(circuitBreakerResult, cancellationToken).ConfigureAwait(false);
         }
 
         protected override void PostStop()
