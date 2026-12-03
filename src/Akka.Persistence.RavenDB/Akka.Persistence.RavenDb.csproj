@@ -22,10 +22,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Akka.Persistence.Query" Version="1.5.75" />
-    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
-    <PackageReference Include="RavenDB.Client" Version="7.2.8" />
-    <PackageReference Include="Raven.CodeAnalysis" Version="1.0.11" PrivateAssets="All" />
+    <PackageReference Include="Akka.Persistence.Query" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="RavenDB.Client" />
+    <PackageReference Include="Raven.CodeAnalysis" PrivateAssets="All" />
   </ItemGroup>
 
 </Project>
