@@ -40,7 +40,7 @@ public interface IRavenDbOptions
     public TimeSpan? SaveChangesTimeout { get; set; }
 
     /// <summary>
-    /// Timeout for the health check request; the plugin reports Unhealthy if the database doesn't answer within it
+    /// Timeout for the health check request. The plugin reports Unhealthy if the database does not respond within this time.
     /// </summary>
     public TimeSpan? HealthCheckTimeout { get; set; }
 
