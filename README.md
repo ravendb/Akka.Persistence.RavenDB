@@ -84,6 +84,11 @@ akka.persistence {
             # default: 30s
             #save-changes-timeout = 30s
 
+            # Timeout for the health check request sent to RavenDB.
+            # The journal reports Unhealthy if the database does not respond within this time.
+            # default: 5s
+            #health-check-timeout = 5s
+
             # Http version for the RavenDB client to use in communication with the server
             # default: 2.0
             #http-version = "2.0"
@@ -123,6 +128,11 @@ akka.persistence {
             # default: 30s
             #save-changes-timeout = 30s
 
+            # Timeout for the health check request sent to RavenDB.
+            # The snapshot store reports Unhealthy if the database does not respond within this time.
+            # default: 5s
+            #health-check-timeout = 5s
+
             # Http version for the RavenDB client to use in communication with the server
             # default: 2.0
             #http-version = "2.0"
@@ -150,3 +160,34 @@ akka.persistence {
     }
 }
 ```
+
+## Health checks
+
+Both the journal and the snapshot store support Akka.NET persistence health checks.  
+Each health check sends a lightweight request to the configured database (it retrieves the database statistics),  
+and therefore also verifies connectivity to the RavenDB server. No separate connectivity check is required.
+
+Health checks are enabled through _Akka.Hosting_, using the journal and snapshot store builders,  
+and are registered with the .NET health checks service (`Microsoft.Extensions.Diagnostics.HealthChecks`):
+
+```csharp
+builder.WithRavenDbPersistence(
+    urls: new[] { "http://localhost:8080" },
+    databaseName: "AkkaStorage",
+    journalBuilder: journal => journal.WithHealthCheck(),
+    snapshotBuilder: snapshot => snapshot.WithHealthCheck());
+```
+
+A health check reports one of the following statuses:
+  * `Healthy`: the database responded successfully.
+  * `Degraded`: the database responded, but the plugin's circuit breaker is open or half-open due to recent failures.
+  * `Unhealthy`: the database is unavailable; for example, the server is unreachable, the database does not exist,
+    or the request did not complete within `health-check-timeout`. The exception is included in the result.
+  * `Unhealthy`: the plugin is still initializing. When `auto-initialize` is enabled, initialization includes creating the database.
+
+The `health-check-timeout` setting (default: `5s`) defines how long a health check waits for the database to respond.  
+When using _Akka.Hosting_, configure it through the `HealthCheckTimeout` property of `RavenDbJournalOptions` and `RavenDbSnapshotOptions`.
+
+Note:  
+When these health checks are used by a liveness probe, allow the application to complete its startup first  
+(for example, by configuring a Kubernetes `startupProbe`). Otherwise, the probe may restart the application while the plugin is still initializing.
