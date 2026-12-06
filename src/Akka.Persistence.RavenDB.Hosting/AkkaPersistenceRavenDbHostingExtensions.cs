@@ -65,12 +65,20 @@ namespace Akka.Persistence.RavenDb.Hosting
         ///     </para>
         ///     <b>Default</b>: <c>true</c>
         /// </param>
+        /// <param name="snapshotBuilder">
+        ///     <para>
+        ///         An <see cref="Action{T}"/> used to configure an <see cref="AkkaPersistenceSnapshotBuilder"/> instance,
+        ///         for example to add a health check.
+        ///     </para>
+        ///     <i>Default</i>: <c>null</c>
+        /// </param>
         /// <returns>
         ///     The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.
         /// </returns>
         /// <exception cref="ArgumentOutOfRangeException">
         ///     Thrown when <see cref="journalBuilder"/> is set and <see cref="mode"/> is set to
-        ///     <see cref="PersistenceMode.SnapshotStore"/>
+        ///     <see cref="PersistenceMode.SnapshotStore"/>, or when <see cref="snapshotBuilder"/> is set and
+        ///     <see cref="mode"/> is set to <see cref="PersistenceMode.Journal"/>
         /// </exception>
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
@@ -83,10 +91,14 @@ namespace Akka.Persistence.RavenDb.Hosting
             Action<AkkaPersistenceJournalBuilder>? journalBuilder = null,
             bool autoInitialize = true,
             string pluginIdentifier = "ravendb",
-            bool isDefaultPlugin = true)
+            bool isDefaultPlugin = true,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder = null)
         {
             if (mode == PersistenceMode.SnapshotStore && journalBuilder is { })
                 throw new Exception($"{nameof(journalBuilder)} can only be set when {nameof(mode)} is set to either {PersistenceMode.Both} or {PersistenceMode.Journal}");
+
+            if (mode == PersistenceMode.Journal && snapshotBuilder is { })
+                throw new Exception($"{nameof(snapshotBuilder)} can only be set when {nameof(mode)} is set to either {PersistenceMode.Both} or {PersistenceMode.SnapshotStore}");
 
             var journalOpt = new RavenDbJournalOptions(isDefaultPlugin, pluginIdentifier)
             {
@@ -112,13 +124,13 @@ namespace Akka.Persistence.RavenDb.Hosting
             return mode switch
             {
                 PersistenceMode.Journal => AddRavenDbJournal(builder, journalOpt, journalBuilder),
-                PersistenceMode.SnapshotStore => builder.WithRavenDbPersistence(snapshotOpt),
-                PersistenceMode.Both => AddRavenDbJournal(builder, journalOpt, journalBuilder).WithRavenDbPersistence(snapshotOpt),
+                PersistenceMode.SnapshotStore => AddRavenDbSnapshotStore(builder, snapshotOpt, snapshotBuilder),
+                PersistenceMode.Both => AddRavenDbSnapshotStore(AddRavenDbJournal(builder, journalOpt, journalBuilder), snapshotOpt, snapshotBuilder),
                 _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Invalid PersistenceMode defined.")
             };
         }
 
-        ///<inheritdoc cref="WithRavenDbPersistence(AkkaConfigurationBuilder, string[], string, string, string,Action{DocumentConventions}, PersistenceMode,Action{AkkaPersistenceJournalBuilder},bool,string,bool)"/>
+        ///<inheritdoc cref="WithRavenDbPersistence(AkkaConfigurationBuilder, string[], string, string, string,Action{DocumentConventions}, PersistenceMode,Action{AkkaPersistenceJournalBuilder},bool,string,bool,Action{AkkaPersistenceSnapshotBuilder})"/>
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
             string[] urls,
@@ -129,11 +141,15 @@ namespace Akka.Persistence.RavenDb.Hosting
             Action<AkkaPersistenceJournalBuilder>? journalBuilder = null,
             bool autoInitialize = true,
             string pluginIdentifier = "ravendb",
-            bool isDefaultPlugin = true)
+            bool isDefaultPlugin = true,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder = null)
         {
             if (mode == PersistenceMode.SnapshotStore && journalBuilder is { })
                 throw new Exception($"{nameof(journalBuilder)} can only be set when {nameof(mode)} is set to either {PersistenceMode.Both} or {PersistenceMode.Journal}");
             
+            if (mode == PersistenceMode.Journal && snapshotBuilder is { })
+                throw new Exception($"{nameof(snapshotBuilder)} can only be set when {nameof(mode)} is set to either {PersistenceMode.Both} or {PersistenceMode.SnapshotStore}");
+
             var journalOpt = new RavenDbJournalOptions(isDefaultPlugin, pluginIdentifier)
             {
                 Urls = urls,
@@ -155,13 +171,13 @@ namespace Akka.Persistence.RavenDb.Hosting
             return mode switch
             {
                 PersistenceMode.Journal => AddRavenDbJournal(builder, journalOpt, journalBuilder),
-                PersistenceMode.SnapshotStore => builder.WithRavenDbPersistence(snapshotOpt),
-                PersistenceMode.Both => AddRavenDbJournal(builder, journalOpt, journalBuilder).WithRavenDbPersistence(snapshotOpt),
+                PersistenceMode.SnapshotStore => AddRavenDbSnapshotStore(builder, snapshotOpt, snapshotBuilder),
+                PersistenceMode.Both => AddRavenDbSnapshotStore(AddRavenDbJournal(builder, journalOpt, journalBuilder), snapshotOpt, snapshotBuilder),
                 _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Invalid PersistenceMode defined.")
             };
         }
 
-        ///<inheritdoc cref="WithRavenDbPersistence(AkkaConfigurationBuilder, string[], string, string, string,Action{DocumentConventions}, PersistenceMode,Action{AkkaPersistenceJournalBuilder},bool,string,bool)"/>
+        ///<inheritdoc cref="WithRavenDbPersistence(AkkaConfigurationBuilder, string[], string, string, string,Action{DocumentConventions}, PersistenceMode,Action{AkkaPersistenceJournalBuilder},bool,string,bool,Action{AkkaPersistenceSnapshotBuilder})"/>
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
             string[] urls,
@@ -171,10 +187,11 @@ namespace Akka.Persistence.RavenDb.Hosting
             Action<AkkaPersistenceJournalBuilder>? journalBuilder = null,
             bool autoInitialize = true,
             string pluginIdentifier = "ravendb",
-            bool isDefaultPlugin = true)
+            bool isDefaultPlugin = true,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder = null)
         {
             return WithRavenDbPersistence(builder, urls, databaseName, certificate: null, modifyDocumentConventions, mode, journalBuilder,
-                autoInitialize, pluginIdentifier, isDefaultPlugin);
+                autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder);
         }
 
         /// <summary>
@@ -262,6 +279,13 @@ namespace Akka.Persistence.RavenDb.Hosting
         ///     </para>
         ///     <i>Default</i>: <c>null</c>
         /// </param>
+        /// <param name="snapshotBuilder">
+        ///     <para>
+        ///         An <see cref="Action{T}"/> used to configure an <see cref="AkkaPersistenceSnapshotBuilder"/> instance,
+        ///         for example to add a health check. Ignored when <paramref name="snapshotOptions"/> is null.
+        ///     </para>
+        ///     <i>Default</i>: <c>null</c>
+        /// </param>
         /// <returns>
         ///     The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.
         /// </returns>
@@ -272,7 +296,8 @@ namespace Akka.Persistence.RavenDb.Hosting
             this AkkaConfigurationBuilder builder,
             RavenDbJournalOptions? journalOptions = null,
             RavenDbSnapshotOptions? snapshotOptions = null,
-            Action<AkkaPersistenceJournalBuilder>? journalBuilder = null)
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder = null,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder = null)
         {
             if (journalOptions is null && snapshotOptions is null)
                 throw new ArgumentException($"{nameof(journalOptions)} and {nameof(snapshotOptions)} could not both be null");
@@ -286,11 +311,10 @@ namespace Akka.Persistence.RavenDb.Hosting
                     AddRavenDbJournal(builder, journalOptions, journalBuilder),
 
                 (null, _) =>
-                    builder.WithRavenDbPersistence(snapshotOptions),
+                    AddRavenDbSnapshotStore(builder, snapshotOptions, snapshotBuilder),
 
                 (_, _) =>
-                    AddRavenDbJournal(builder, journalOptions, journalBuilder)
-                        .WithRavenDbPersistence(snapshotOptions)
+                    AddRavenDbSnapshotStore(AddRavenDbJournal(builder, journalOptions, journalBuilder), snapshotOptions, snapshotBuilder)
             };
         }
 
@@ -346,13 +370,19 @@ namespace Akka.Persistence.RavenDb.Hosting
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
             RavenDbSnapshotOptions options)
+            => AddRavenDbSnapshotStore(builder, options, snapshotBuilder: null);
+
+        private static AkkaConfigurationBuilder AddRavenDbSnapshotStore(
+            AkkaConfigurationBuilder builder,
+            RavenDbSnapshotOptions options,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder)
         {
             if (options is null)
                 throw new ArgumentNullException(nameof(options));
 
-            builder.AddHocon(options.ToConfig(), HoconAddMode.Prepend);
+            // Adds the snapshot store HOCON and registers the health checks configured by snapshotBuilder
+            builder.WithSnapshot(options, snapshotBuilder);
             options.Apply(builder);
-            builder.AddHocon(options.DefaultConfig, HoconAddMode.Append);
 
             // Need to add persistence default settings to make sure that persistence message serializer is loaded properly
             builder.AddHocon(RavenDbPersistence.DefaultConfiguration(), HoconAddMode.Append);

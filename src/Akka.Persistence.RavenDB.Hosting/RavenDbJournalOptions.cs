@@ -28,6 +28,7 @@ namespace Akka.Persistence.RavenDb.Hosting
         public Version? HttpVersion { get; set; }
         public bool? DisableTcpCompression { get; set; }
         public TimeSpan? SaveChangesTimeout { get; set; }
+        public TimeSpan? HealthCheckTimeout { get; set; }
         public override string Identifier { get; set; }
         protected override Config InternalDefaultConfig { get; } = Default;
         public Action<DocumentConventions>? ModifyDocumentConventions { get; set; }

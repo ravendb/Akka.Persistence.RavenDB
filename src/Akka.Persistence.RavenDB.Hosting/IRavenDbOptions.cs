@@ -40,6 +40,11 @@ public interface IRavenDbOptions
     public TimeSpan? SaveChangesTimeout { get; set; }
 
     /// <summary>
+    /// Timeout for the health check request; the plugin reports Unhealthy if the database doesn't answer within it
+    /// </summary>
+    public TimeSpan? HealthCheckTimeout { get; set; }
+
+    /// <summary>
     /// Allow to configure Conventions for the RavenDB client.
     /// Conventions set here take precedence over other options in this class.
     /// </summary>
@@ -69,5 +74,8 @@ internal static class RavenDbOptions
 
         if (options.SaveChangesTimeout is not null)
             sb.AppendLine($"save-changes-timeout = {options.SaveChangesTimeout.ToHocon(allowInfinite: true, zeroIsInfinite: true)}");
+
+        if (options.HealthCheckTimeout is not null)
+            sb.AppendLine($"health-check-timeout = {options.HealthCheckTimeout.ToHocon(allowInfinite: true, zeroIsInfinite: true)}");
     }
 }
