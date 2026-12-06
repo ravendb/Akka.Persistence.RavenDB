@@ -26,9 +26,12 @@ namespace Akka.Persistence.RavenDb.Tests
             var databaseName = NewDatabaseName();
             try
             {
-                var result = await CheckHealthAsync(plugin, CreateConfig(RavenDbFixture.Urls[0], databaseName, autoInitialize: true));
+                // A generous timeout: the first probe of a new store also waits for the client's first topology update,
+                // which can take longer than the default while other specs load the shared test server
+                var config = CreateConfig(RavenDbFixture.Urls[0], databaseName, autoInitialize: true, healthCheckTimeout: "30s");
+                var result = await CheckHealthAsync(plugin, config);
 
-                Assert.Equal(PersistenceHealthStatus.Healthy, result.Status);
+                Assert.True(result.Status == PersistenceHealthStatus.Healthy, $"{result.Status}: {result.Description} {result.Exception}");
                 Assert.Equal($"RavenDB database '{databaseName}' is available", result.Description);
                 Assert.Null(result.Exception);
             }

@@ -83,7 +83,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
                 DisableTcpCompression = true,
                 HttpVersion = new Version(2, 0),
                 Name = "SnapshotTestDb",
-                SaveChangesTimeout = TimeSpan.FromSeconds(10)
+                SaveChangesTimeout = TimeSpan.FromSeconds(10),
+                HealthCheckTimeout = TimeSpan.FromSeconds(7),
             };
 
             var baseConfig = options.ToConfig();
@@ -99,6 +100,7 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
             Assert.Equal(options.HttpVersion.ToString(), config.GetString("http-version"));
             Assert.Equal(options.DisableTcpCompression.Value, config.GetBoolean("disable-tcp-compression"));
             Assert.Equal(options.SaveChangesTimeout.Value, config.GetTimeSpan("save-changes-timeout"));
+            Assert.Equal(options.HealthCheckTimeout.Value, config.GetTimeSpan("health-check-timeout"));
         }
 
         const string Json = @"
