@@ -191,3 +191,44 @@ When using _Akka.Hosting_, configure it through the `HealthCheckTimeout` propert
 Note:  
 When these health checks are used by a liveness probe, allow the application to complete its startup first  
 (for example, by configuring a Kubernetes `startupProbe`). Otherwise, the probe may restart the application while the plugin is still initializing.
+## Lease
+
+The `Akka.Coordination.RavenDB` package provides an Akka.NET lease backed by RavenDB, for features that support a lease,
+such as Cluster Singleton and Cluster Sharding.
+
+Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds the owner and the time of its last heartbeat.
+Writes are conditional on the value's index, so only one node can hold the lease. If the owner stops sending heartbeats,
+another node may take the lease once the last heartbeat is older than `heartbeat-timeout` minus two heartbeat intervals.
+
+Requirements:
+  * The database must exist; the lease does not create it.
+  * The clocks of the nodes must be synchronized.
+  * Lease names are compare-exchange keys: case-insensitive and limited to 512 bytes.
+
+With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:
+
+```csharp
+var leaseOptions = new RavenDbLeaseOption { Urls = new[] { "http://localhost:8080" }, Name = "AkkaLeases" };
+
+builder
+    .WithRavenDbLease(leaseOptions)
+    .WithSingleton<MySingletonKey>("my-singleton", Props.Create<MySingleton>(), new ClusterSingletonOptions
+    {
+        LeaseImplementation = leaseOptions
+    });
+```
+
+With _HOCON_, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a fallback:
+
+```hocon
+akka.cluster.singleton.use-lease = "akka.coordination.lease.ravendb"
+
+akka.coordination.lease.ravendb {
+    urls = ["http://localhost:8080"]
+    name = "AkkaLeases"
+    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
+    #heartbeat-timeout = 120s
+    #heartbeat-interval = 12s                     # default: max(5s, heartbeat-timeout / 10)
+    #lease-operation-timeout = 15s
+}
+```
