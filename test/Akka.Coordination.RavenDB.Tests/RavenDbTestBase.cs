@@ -1,0 +1,26 @@
+using Raven.Client.Documents;
+using Raven.Embedded;
+using Raven.TestDriver;
+
+namespace Akka.Coordination.RavenDb.Tests
+{
+    /// <summary>
+    /// Base class for tests that need RavenDB: an embedded server shared by all tests,
+    /// and a new database for each <see cref="RavenTestDriver.GetDocumentStore"/> call (deleted when the store is disposed).
+    /// </summary>
+    public abstract class RavenDbTestBase : RavenTestDriver
+    {
+        static RavenDbTestBase()
+        {
+            ConfigureServer(new TestServerOptions
+            {
+                Licensing = new ServerOptions.LicensingOptions
+                {
+                    ThrowOnInvalidOrMissingLicense = false
+                }
+            });
+        }
+
+        protected IDocumentStore NewDatabase() => GetDocumentStore();
+    }
+}
