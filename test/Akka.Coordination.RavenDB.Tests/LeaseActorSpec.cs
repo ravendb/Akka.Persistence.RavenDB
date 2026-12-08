@@ -399,6 +399,53 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
+        public void Release_during_a_heartbeat_should_wait_for_it_and_delete_with_its_new_index()
+        {
+            AcquireUntilGranted(41);
+            ExpectWrite(41);
+
+            Lease.Tell(LeaseActor.Release.Instance, SenderProbe.Ref);
+
+            DeleteProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(200));
+            ReplyWriteApplied(47);
+            ExpectDelete(47);
+            AwaitState(LeaseActor.Releasing.Instance);
+            Assert.Equal(SenderProbe.Ref, AwaitStateData<LeaseActor.OperationInProgress>().ReplyTo);
+        }
+
+        [Fact]
+        public void Release_during_a_heartbeat_that_loses_the_lease_should_be_answered_without_deleting()
+        {
+            var lost = CreateTestProbe();
+            AcquireUntilGranted(41, LostCallbackTo(lost));
+            ExpectWrite(41);
+
+            Lease.Tell(LeaseActor.Release.Instance, SenderProbe.Ref);
+            ReplyWriteRejected(new LeaseResource("owner-2", DateTimeOffset.UtcNow, 47));
+
+            lost.ExpectMsg<LostCall>();
+            SenderProbe.ExpectMsg<LeaseActor.InvalidReleaseRequest>();
+            DeleteProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(200));
+            AwaitState(LeaseActor.Idle.Instance);
+        }
+
+        [Fact]
+        public void Release_during_a_failed_heartbeat_should_delete_with_the_last_index()
+        {
+            AcquireUntilGranted(41);
+            ExpectWrite(41);
+
+            Lease.Tell(LeaseActor.Release.Instance, SenderProbe.Ref);
+            WriteProbe.Reply(new Status.Failure(new LeaseTimeoutException("RavenDB is slow")));
+
+            ExpectDelete(41);
+            AwaitState(LeaseActor.Releasing.Instance);
+            // The failure is the heartbeat's: the release is not failed, and the retried heartbeat is cancelled
+            SenderProbe.ExpectNoMsg(TimeSpan.FromMilliseconds(200));
+            WriteProbe.ExpectNoMsg(TimeSpan.FromSeconds(1.5));
+        }
+
+        [Fact]
         public void Acquire_while_granted_should_answer_at_once_and_keep_the_new_callback()
         {
             AcquireUntilGranted(41);

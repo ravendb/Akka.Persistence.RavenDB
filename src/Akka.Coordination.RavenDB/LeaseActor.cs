@@ -11,7 +11,7 @@ namespace Akka.Coordination.RavenDb
     /// <summary>
     /// Owns one lease for one owner. Every operation on the lease goes through this actor, so operations never overlap.
     /// </summary>
-    internal sealed class LeaseActor : FSM<LeaseActor.IState, LeaseActor.IData>, IWithTimers
+    internal sealed class LeaseActor : FSM<LeaseActor.IState, LeaseActor.IData>, IWithTimers, IWithUnboundedStash
     {
         #region States
 
@@ -232,6 +232,9 @@ namespace Akka.Coordination.RavenDb
         private readonly TimeSpan _requestTimeout;
         private readonly ILoggingAdapter _log;
 
+        // True while a heartbeat write is in flight in Granted; a Release waits for its answer
+        private bool _heartbeatInFlight;
+
         public LeaseActor(IRavenDbLeaseApi api, LeaseSettings settings, AtomicBoolean granted)
         {
             _api = api;
@@ -275,6 +278,8 @@ namespace Akka.Coordination.RavenDb
         }
 
         public ITimerScheduler Timers { get; set; } = null!;
+
+        public IStash Stash { get; set; } = null!;
 
         // Acquire: read the lease first (ReadRequired), or create it at once when this actor deleted it (LeaseDeleted)
         private State<IState, IData>? HandleIdle(Event<IData> evt)
@@ -376,10 +381,18 @@ namespace Akka.Coordination.RavenDb
         {
             var data = (GrantedIndex)evt.StateData;
 
+            if (evt.FsmEvent is WriteResponse or Status.Failure)
+            {
+                // The heartbeat in flight has finished: a Release that waited for it runs next, in the state this answer leads to
+                _heartbeatInFlight = false;
+                Stash.UnstashAll();
+            }
+
             switch (evt.FsmEvent)
             {
                 case Heartbeat:
                     // Writing our name again with our index refreshes the time; the timer restarts after the answer
+                    _heartbeatInFlight = true;
                     Write(data.Index);
                     return Stay();
 
@@ -409,6 +422,11 @@ namespace Akka.Coordination.RavenDb
 
                     _log.Warning(failure.Cause, "Heartbeat of lease {0} failed for too long; the lease is lost", _leaseName);
                     return LeaseLost(data, failure.Cause);
+
+                case Release when _heartbeatInFlight:
+                    // The heartbeat may change the index before a delete with the current one arrives, so the delete would fail
+                    Stash.Stash();
+                    return Stay();
 
                 case Release:
                     Delete(data.Index);

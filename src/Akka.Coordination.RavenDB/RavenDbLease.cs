@@ -40,6 +40,14 @@ namespace Akka.Coordination.RavenDb
             _log = Logging.GetLogger(system, GetType());
             _timeout = settings.TimeoutSettings.OperationTimeout;
 
+            // Other owners may take the lease once its time is older than heartbeat-timeout - 2 x heartbeat-interval,
+            // so the owner must refresh it more often than that to keep it
+            var timeoutSettings = settings.TimeoutSettings;
+            if (timeoutSettings.HeartbeatInterval.Ticks * 3 >= timeoutSettings.HeartbeatTimeout.Ticks)
+                throw new ConfigurationException(
+                    $"RavenDB lease setting 'heartbeat-interval' ({timeoutSettings.HeartbeatInterval}) must be less than a third of " +
+                    $"'heartbeat-timeout' ({timeoutSettings.HeartbeatTimeout})");
+
             var store = RavenDbLeaseStores.Get(system).GetStore(RavenDbLeaseSettings.Create(settings.LeaseConfig));
             _leaseActor = system.SystemActorOf(
                 LeaseActor.Props(new RavenDbLeaseApi(store), settings, _granted).WithDeploy(Deploy.Local),
