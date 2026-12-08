@@ -203,6 +203,7 @@ another node may take the lease once the last heartbeat is older than `heartbeat
 Requirements:
   * The database must exist; the lease does not create it.
   * The clocks of the nodes must be synchronized.
+  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so the owner refreshes the lease before other nodes may take it.
   * Lease names are compare-exchange keys: case-insensitive and limited to 512 bytes.
 
 With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:

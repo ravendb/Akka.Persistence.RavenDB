@@ -34,7 +34,8 @@ namespace Akka.Coordination.RavenDb
         public TimeSpan? HeartbeatTimeout { get; set; }
 
         /// <summary>
-        /// How often the owner refreshes the lease. Defaults to max(5s, <see cref="HeartbeatTimeout"/> / 10).
+        /// How often the owner refreshes the lease. Must be less than a third of <see cref="HeartbeatTimeout"/>.
+        /// Defaults to max(5s, <see cref="HeartbeatTimeout"/> / 10).
         /// </summary>
         public TimeSpan? HeartbeatInterval { get; set; }
 

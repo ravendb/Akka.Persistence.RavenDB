@@ -41,6 +41,16 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
+        public void Lease_should_not_be_created_when_the_heartbeat_interval_is_a_third_of_the_timeout_or_more()
+        {
+            // Akka accepts an interval below half of the timeout, but here the lease would expire between two heartbeats
+            using var system = CreateSystem("http://127.0.0.1:1", "leases", "heartbeat-timeout = 120s\nheartbeat-interval = 40s");
+
+            var e = Assert.ThrowsAny<Exception>(() => GetLease(system, "owner-1"));
+            Assert.Contains("heartbeat-interval", e.ToString());
+        }
+
+        [Fact]
         public async Task Acquire_should_take_a_free_lease()
         {
             using var store = NewDatabase();
