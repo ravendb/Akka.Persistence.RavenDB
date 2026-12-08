@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.ComponentModel;
+using System.IO;
 using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Hosting;
@@ -389,5 +390,61 @@ namespace Akka.Persistence.RavenDb.Hosting
 
             return builder;
         }
+
+        // The overloads below keep the signatures without snapshotBuilder, so assemblies compiled against earlier versions
+        // still find them. Their parameters have no default values, so calls in source code resolve to the overloads above.
+
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static AkkaConfigurationBuilder WithRavenDbPersistence(
+            this AkkaConfigurationBuilder builder,
+            string[] urls,
+            string databaseName,
+            string certificatePath,
+            string certificatePassword,
+            Action<DocumentConventions>? modifyDocumentConventions,
+            PersistenceMode mode,
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder,
+            bool autoInitialize,
+            string pluginIdentifier,
+            bool isDefaultPlugin)
+            => WithRavenDbPersistence(builder, urls, databaseName, certificatePath, certificatePassword, modifyDocumentConventions, mode,
+                journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
+
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static AkkaConfigurationBuilder WithRavenDbPersistence(
+            this AkkaConfigurationBuilder builder,
+            string[] urls,
+            string databaseName,
+            X509Certificate2 certificate,
+            Action<DocumentConventions>? modifyDocumentConventions,
+            PersistenceMode mode,
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder,
+            bool autoInitialize,
+            string pluginIdentifier,
+            bool isDefaultPlugin)
+            => WithRavenDbPersistence(builder, urls, databaseName, certificate, modifyDocumentConventions, mode,
+                journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
+
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static AkkaConfigurationBuilder WithRavenDbPersistence(
+            this AkkaConfigurationBuilder builder,
+            string[] urls,
+            string databaseName,
+            Action<DocumentConventions>? modifyDocumentConventions,
+            PersistenceMode mode,
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder,
+            bool autoInitialize,
+            string pluginIdentifier,
+            bool isDefaultPlugin)
+            => WithRavenDbPersistence(builder, urls, databaseName, modifyDocumentConventions, mode,
+                journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
+
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static AkkaConfigurationBuilder WithRavenDbPersistence(
+            this AkkaConfigurationBuilder builder,
+            RavenDbJournalOptions? journalOptions,
+            RavenDbSnapshotOptions? snapshotOptions,
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder)
+            => WithRavenDbPersistence(builder, journalOptions, snapshotOptions, journalBuilder, snapshotBuilder: null);
     }
 }
