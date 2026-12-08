@@ -268,6 +268,28 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
             Assert.Contains("snapshotBuilder can only be set", error.Message);
         }
 
+        [Fact]
+        public void RavenDbPersistenceKeepsTheSignaturesWithoutSnapshotBuilder()
+        {
+            // Assemblies compiled against earlier versions bind to these exact signatures
+            Type[][] signatures =
+            [
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(string), typeof(string), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(X509Certificate2), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(RavenDbJournalOptions), typeof(RavenDbSnapshotOptions), typeof(Action<AkkaPersistenceJournalBuilder>)]
+            ];
+
+            foreach (var signature in signatures)
+            {
+                var method = typeof(AkkaPersistenceRavenDbHostingExtensions).GetMethod(nameof(AkkaPersistenceRavenDbHostingExtensions.WithRavenDbPersistence), signature);
+                Assert.True(method is not null, $"Missing WithRavenDbPersistence({string.Join(", ", signature.Select(t => t.Name))})");
+            }
+        }
+
         private static async Task AssertHealthChecksAreRegistered(IHost host, params string[] expectedTags)
         {
             var actorSystem = host.Services.GetRequiredService<ActorSystem>();
