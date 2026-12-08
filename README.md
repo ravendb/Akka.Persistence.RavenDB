@@ -232,3 +232,51 @@ akka.coordination.lease.ravendb {
     #lease-operation-timeout = 15s
 }
 ```
+
+## Discovery
+
+The `Akka.Discovery.RavenDB` package provides an Akka.NET service discovery method backed by RavenDB,
+for Cluster Bootstrap and other features that use Akka.Discovery.
+
+Each node stores a document (`akka/discovery/<service name>/<host>:<port>`) with its public host name and Akka.Management port,
+and refreshes it every `ttl-heartbeat-interval`. A lookup returns the nodes whose document was refreshed within `stale-ttl-threshold`.
+A node that shuts down gracefully deletes its document; the document of a node that stops unexpectedly expires `ttl` after its last refresh.
+
+Requirements:
+  * The database must exist; discovery does not create it.
+  * Document expiration should be enabled on the database, so that expired documents are deleted. Lookups ignore stale documents
+    regardless. Note that a RavenDB server without a license accepts an expiration frequency of no less than 36 hours.
+  * The clocks of the nodes must be synchronized.
+  * `public-port` must be the Akka.Management HTTP port of the node.
+  * When several nodes run on the same host, set `akka.management.cluster.bootstrap.contact-point.filter-on-fallback-port = false`;
+    otherwise Cluster Bootstrap ignores the contact points whose port differs from its fallback port.
+
+With _Akka.Hosting_, add the discovery method and Cluster Bootstrap with the same service name:
+
+```csharp
+builder
+    .WithRavenDbDiscovery(new[] { "http://localhost:8080" }, "AkkaDiscovery", serviceName: "my-service")
+    .WithClusterBootstrap(options => options.ContactPointDiscovery.ServiceName = "my-service");
+```
+
+With _HOCON_, set the discovery method and add `RavenDbDiscoverySettings.DefaultConfiguration` as a fallback:
+
+```hocon
+akka.discovery.method = ravendb
+
+akka.discovery.ravendb {
+    urls = ["http://localhost:8080"]
+    name = "AkkaDiscovery"
+    service-name = "my-service"
+    #public-hostname = ""                     # default: akka.remote.dot-netty.tcp.public-hostname, then the machine name
+    #public-port = 8558
+    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
+    #read-only = false                        # true: look up other nodes without registering this node
+    #ttl = 2m
+    #ttl-heartbeat-interval = 30s
+    #stale-ttl-threshold = 0                  # 0: min(3 x ttl-heartbeat-interval, ttl)
+    #operation-timeout = 10s
+}
+
+akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
+```
