@@ -24,7 +24,17 @@ namespace Akka.Coordination.RavenDb
         public IDocumentStore GetStore(RavenDbLeaseSettings settings)
         {
             var key = $"{string.Join(",", settings.Urls)}|{settings.Name}|{settings.CertificatePath}";
-            return _stores.GetOrAdd(key, _ => new Lazy<IDocumentStore>(() => CreateStore(settings))).Value;
+            var store = _stores.GetOrAdd(key, _ => new Lazy<IDocumentStore>(() => CreateStore(settings)));
+            try
+            {
+                return store.Value;
+            }
+            catch
+            {
+                // Lazy keeps the exception, so remove it: the next lease tries again (e.g. once the certificate is fixed)
+                ((ICollection<KeyValuePair<string, Lazy<IDocumentStore>>>)_stores).Remove(new(key, store));
+                throw;
+            }
         }
 
         private static IDocumentStore CreateStore(RavenDbLeaseSettings settings)

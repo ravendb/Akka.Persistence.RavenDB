@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
@@ -162,6 +164,35 @@ namespace Akka.Coordination.RavenDb.Tests
             var stores = RavenDbLeaseStores.Get(system);
 
             Assert.Same(stores.GetStore(settings), stores.GetStore(settings));
+        }
+
+        [Fact]
+        public void Store_that_failed_to_be_created_should_be_created_again_on_the_next_call()
+        {
+            var certificatePath = Path.Combine(Path.GetTempPath(), $"lease-{Guid.NewGuid():N}.pfx");
+            try
+            {
+                // Initialize() doesn't connect, so an unreachable HTTPS URL is enough
+                using var system = CreateSystem("https://127.0.0.1:1", "leases", $"certificate-path = \"{certificatePath.Replace("\\", "\\\\")}\"");
+                var settings = RavenDbLeaseSettings.Create(system.Settings.Config.GetConfig(RavenDbLeaseSettings.ConfigPath));
+                var stores = RavenDbLeaseStores.Get(system);
+
+                // The certificate file doesn't exist yet
+                Assert.ThrowsAny<Exception>(() => stores.GetStore(settings));
+
+                using (var rsa = RSA.Create(2048))
+                {
+                    var request = new CertificateRequest("CN=lease-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+                    File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx));
+                }
+
+                Assert.NotNull(stores.GetStore(settings));
+            }
+            finally
+            {
+                File.Delete(certificatePath);
+            }
         }
 
         [Fact]
