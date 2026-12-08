@@ -51,11 +51,11 @@ namespace Akka.Coordination.RavenDb
 
             var urls = config.GetStringList("urls")?.ToArray() ?? [];
             if (urls.Length == 0)
-                throw new ConfigurationException($"'{ConfigPath}.urls' must contain at least one URL");
+                throw new ConfigurationException("RavenDB lease setting 'urls' must contain at least one URL");
 
             var name = config.GetString("name");
             if (string.IsNullOrWhiteSpace(name))
-                throw new ConfigurationException($"'{ConfigPath}.name' must be provided");
+                throw new ConfigurationException("RavenDB lease setting 'name' must be provided");
 
             var certificatePath = config.GetString("certificate-path");
 

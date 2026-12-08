@@ -51,7 +51,7 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             var e = Assert.Throws<ConfigurationException>(() => RavenDbLeaseSettings.Create(WithFallback("""name = "AkkaLeases" """)));
 
-            Assert.Equal("'akka.coordination.lease.ravendb.urls' must contain at least one URL", e.Message);
+            Assert.Equal("RavenDB lease setting 'urls' must contain at least one URL", e.Message);
         }
 
         [Fact]
@@ -59,7 +59,7 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             var e = Assert.Throws<ConfigurationException>(() => RavenDbLeaseSettings.Create(WithFallback("""urls = ["http://localhost:8080"]""")));
 
-            Assert.Equal("'akka.coordination.lease.ravendb.name' must be provided", e.Message);
+            Assert.Equal("RavenDB lease setting 'name' must be provided", e.Message);
         }
 
         private static Config WithFallback(string hocon) => ConfigurationFactory.ParseString(hocon).WithFallback(Default);

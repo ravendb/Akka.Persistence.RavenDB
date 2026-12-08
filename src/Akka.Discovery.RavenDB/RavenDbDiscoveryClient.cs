@@ -130,6 +130,11 @@ namespace Akka.Discovery.RavenDb
             while (await results.MoveNextAsync().ConfigureAwait(false))
             {
                 var member = results.Current.Document;
+
+                // The prefix also matches services whose name continues after a '/' (for example "shop/eu" for "shop")
+                if (string.Equals(member.ServiceName, _settings.ServiceName, StringComparison.Ordinal) == false)
+                    continue;
+
                 if (member.LastUpdate < oldestAllowed)
                 {
                     if (_log.IsDebugEnabled)

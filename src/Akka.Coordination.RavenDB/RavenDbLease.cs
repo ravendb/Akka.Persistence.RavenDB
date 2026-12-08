@@ -60,6 +60,12 @@ namespace Akka.Coordination.RavenDb
 
         public override Task<bool> Acquire() => Acquire(null);
 
+        /// <summary>
+        /// Tries to acquire the lease. <paramref name="leaseLostCallback"/> is called when the lease is lost after it was
+        /// acquired, with the cause, or <c>null</c> when another owner took it.
+        /// A call made while another acquire is in progress shares that acquire's result, and its own callback is not used.
+        /// Calling <see cref="Acquire(Action{Exception})"/> again after the lease is acquired replaces the callback.
+        /// </summary>
         public override Task<bool> Acquire(Action<Exception>? leaseLostCallback)
         {
             lock (_acquireLock)

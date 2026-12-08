@@ -206,6 +206,8 @@ namespace Akka.Discovery.RavenDb.Tests
             // Its prefix "akka/discovery/shop2/" starts with "akka/discovery/shop" but must not match
             await CreateClient(store, host: "c", service: "shop2").GetOrCreateAsync(CancellationToken.None);
             await CreateClient(store, host: "d", service: "orders").GetOrCreateAsync(CancellationToken.None);
+            // Its IDs start with "akka/discovery/shop/", the prefix of service "shop"
+            await CreateClient(store, host: "e", service: "shop/eu").GetOrCreateAsync(CancellationToken.None);
 
             var members = await CreateClient(store).GetAllAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
