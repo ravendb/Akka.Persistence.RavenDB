@@ -5,6 +5,7 @@
 
   <ItemGroup Label="Library">
     <PackageVersion Include="Akka.Coordination" Version="1.5.75" />
+    <PackageVersion Include="Akka.Discovery" Version="1.5.75" />
     <PackageVersion Include="Akka.Hosting" Version="1.5.75" />
     <PackageVersion Include="Akka.Persistence.Hosting" Version="1.5.75" />
     <PackageVersion Include="Akka.Persistence.Query" Version="1.5.75" />
@@ -14,7 +15,9 @@
   </ItemGroup>
 
   <ItemGroup Label="Tests">
+    <PackageVersion Include="Akka.Cluster" Version="1.5.75" />
     <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.75" />
+    <PackageVersion Include="Akka.Management" Version="1.5.73" />
     <PackageVersion Include="Akka.Persistence.TCK.Xunit2" Version="1.5.75" />
     <PackageVersion Include="Akka.Persistence.TestKit.Xunit2" Version="1.5.75" />
     <PackageVersion Include="Akka.TestKit.Xunit2" Version="1.5.75" />

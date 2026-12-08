@@ -32,12 +32,17 @@ $AKKA_COORDINATION_SRC_DIR = [io.path]::combine($PROJECT_DIR, "src", "Akka.Coord
 $AKKA_COORDINATION_OUT_DIR = [io.path]::combine($PROJECT_DIR, "src", "Akka.Coordination.RavenDB", "bin", "Release")
 $AKKA_COORDINATION_DLL_PATH = [io.path]::combine($AKKA_COORDINATION_OUT_DIR, "netstandard2.0", "Akka.Coordination.RavenDb.dll")
 
+$AKKA_DISCOVERY_SRC_DIR = [io.path]::combine($PROJECT_DIR, "src", "Akka.Discovery.RavenDB")
+$AKKA_DISCOVERY_OUT_DIR = [io.path]::combine($PROJECT_DIR, "src", "Akka.Discovery.RavenDB", "bin", "Release")
+$AKKA_DISCOVERY_DLL_PATH = [io.path]::combine($AKKA_DISCOVERY_OUT_DIR, "netstandard2.0", "Akka.Discovery.RavenDb.dll")
+
 New-Item -Path $RELEASE_DIR -Type Directory -Force
 CleanFiles $RELEASE_DIR
 
 CleanSrcDirs $AKKA_SRC_DIR
 CleanSrcDirs $AKKA_HOSTING_SRC_DIR
 CleanSrcDirs $AKKA_COORDINATION_SRC_DIR
+CleanSrcDirs $AKKA_DISCOVERY_SRC_DIR
 
 $versionObj = SetVersionInfo
 $version = $versionObj.Version
@@ -48,13 +53,16 @@ UpdateSourceWithBuildInfo $PROJECT_DIR $version
 BuildProject $AKKA_SRC_DIR
 BuildProject $AKKA_HOSTING_SRC_DIR
 BuildProject $AKKA_COORDINATION_SRC_DIR
+BuildProject $AKKA_DISCOVERY_SRC_DIR
 
 SignFile $PROJECT_DIR $AKKA_DLL_PATH $DryRunSign
 SignFile $PROJECT_DIR $AKKA_HOSTING_DLL_PATH $DryRunSign
 SignFile $PROJECT_DIR $AKKA_COORDINATION_DLL_PATH $DryRunSign
+SignFile $PROJECT_DIR $AKKA_DISCOVERY_DLL_PATH $DryRunSign
 
 CreateNugetPackage $AKKA_SRC_DIR $RELEASE_DIR $version
 CreateNugetPackage $AKKA_HOSTING_SRC_DIR $RELEASE_DIR $version
 CreateNugetPackage $AKKA_COORDINATION_SRC_DIR $RELEASE_DIR $version
+CreateNugetPackage $AKKA_DISCOVERY_SRC_DIR $RELEASE_DIR $version
 
 write-host "Done creating packages."
