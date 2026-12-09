@@ -25,7 +25,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
             _configuration = configuration;
             _serialization = Context.System.Serialization;
             _journalRef = Persistence.Instance.Apply(Context.System).JournalFor("");
-            _store = new RavenDbStore(_configuration);
+            _store = new RavenDbStore(_configuration, Context.System);
         }
 
         public async Task<object> Initialize()
@@ -74,7 +74,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
                 // and would never be answered if it fails
                 case CheckSnapshotStoreHealth _:
                     Sender.Tell(new SnapshotStoreHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
-                        $"RavenDB snapshot store is still initializing database '{_configuration.Name}'")));
+                        $"RavenDB snapshot store is still initializing database '{_store.DatabaseName}'")));
                     break;
 
                 default:

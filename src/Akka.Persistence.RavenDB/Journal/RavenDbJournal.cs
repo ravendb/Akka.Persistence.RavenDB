@@ -33,7 +33,7 @@ namespace Akka.Persistence.RavenDb.Journal
         {
             _configuration = configuration;
             _serialization = Context.System.Serialization;
-            _store = new RavenDbStore(_configuration);
+            _store = new RavenDbStore(_configuration, Context.System);
         }
 
         public async Task<object> Initialize()
@@ -82,7 +82,7 @@ namespace Akka.Persistence.RavenDb.Journal
                 // and would never be answered if it fails
                 case CheckJournalHealth _:
                     Sender.Tell(new JournalHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
-                        $"RavenDB journal is still initializing database '{_configuration.Name}'")));
+                        $"RavenDB journal is still initializing database '{_store.DatabaseName}'")));
                     break;
 
                 default:

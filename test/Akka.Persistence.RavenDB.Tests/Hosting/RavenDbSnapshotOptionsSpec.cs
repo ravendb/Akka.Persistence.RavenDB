@@ -85,6 +85,7 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
                 Name = "SnapshotTestDb",
                 SaveChangesTimeout = TimeSpan.FromSeconds(10),
                 HealthCheckTimeout = TimeSpan.FromSeconds(7),
+                StoreName = "shared",
             };
 
             var baseConfig = options.ToConfig();
@@ -101,6 +102,7 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
             Assert.Equal(options.DisableTcpCompression.Value, config.GetBoolean("disable-tcp-compression"));
             Assert.Equal(options.SaveChangesTimeout.Value, config.GetTimeSpan("save-changes-timeout"));
             Assert.Equal(options.HealthCheckTimeout.Value, config.GetTimeSpan("health-check-timeout"));
+            Assert.Equal(options.StoreName, config.GetString("store-name"));
         }
 
         const string Json = @"
