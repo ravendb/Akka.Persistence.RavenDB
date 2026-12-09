@@ -21,7 +21,7 @@ namespace Akka.Discovery.RavenDb
     }
 
     /// <summary>
-    /// Owns the discovery's <see cref="IDocumentStore"/> and does all discovery operations: registers this node
+    /// Does all discovery operations on the discovery's <see cref="IDocumentStore"/>: registers this node
     /// (then starts the <see cref="HeartbeatActor"/>), answers <see cref="Lookup"/> with the live nodes of the service
     /// (a list of <see cref="DiscoveryMember"/>), and removes this node on <see cref="StopDiscovery"/>.
     /// Registration is retried with a growing delay, each attempt limited by the operation timeout, so an unreachable
@@ -58,7 +58,6 @@ namespace Akka.Discovery.RavenDb
 
         private readonly RavenDbDiscoverySettings _settings;
         private readonly TimeSpan _staleThreshold;
-        private readonly IDocumentStore _store;
         private readonly RavenDbDiscoveryClient _client;
         private readonly CancellationTokenSource _shutdownCts = new();
         private readonly ILoggingAdapter _log = Context.GetLogger();
@@ -68,18 +67,16 @@ namespace Akka.Discovery.RavenDb
         // Callers waiting for the lookup in flight; empty when no lookup runs
         private readonly List<IActorRef> _waitingCallers = [];
 
-        public RavenDbDiscoveryGuardian(RavenDbDiscoverySettings settings)
+        // The store is shared (RavenDbStores), so the guardian uses it but never disposes it
+        public RavenDbDiscoveryGuardian(RavenDbDiscoverySettings settings, IDocumentStore store)
         {
             _settings = settings;
             _staleThreshold = settings.EffectiveStaleTtlThreshold;
-
-            // Initialize() does not connect, so an unreachable RavenDB does not fail the actor here
-            _store = RavenDbDiscoveryStore.Create(settings);
-            _client = new RavenDbDiscoveryClient(_store, settings, _log);
+            _client = new RavenDbDiscoveryClient(store, settings, _log);
         }
 
-        public static Props Props(RavenDbDiscoverySettings settings)
-            => Akka.Actor.Props.Create(() => new RavenDbDiscoveryGuardian(settings)).WithDeploy(Deploy.Local);
+        public static Props Props(RavenDbDiscoverySettings settings, IDocumentStore store)
+            => Akka.Actor.Props.Create(() => new RavenDbDiscoveryGuardian(settings, store)).WithDeploy(Deploy.Local);
 
         protected override void PreStart()
         {
@@ -89,10 +86,9 @@ namespace Akka.Discovery.RavenDb
 
         protected override void PostStop()
         {
-            // Cancels the operation in flight, then closes the connection
+            // Cancels the operation in flight
             _shutdownCts.Cancel();
             _shutdownCts.Dispose();
-            _store.Dispose();
         }
 
         protected override void OnReceive(object message)

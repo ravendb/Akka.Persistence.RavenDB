@@ -1,7 +1,9 @@
 using System.Net;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Types;
+using Akka.RavenDb.Common;
 using Raven.Client.Documents;
 
 namespace Akka.Discovery.RavenDb.Tests
@@ -161,6 +163,83 @@ namespace Akka.Discovery.RavenDb.Tests
                 Assert.False(await session.Advanced.ExistsAsync(DiscoveryMember.GetId("shop", "127.0.0.1", 1)));
 
             Assert.Equal([2], await LookupPortsAsync(discovery));
+        }
+
+        [Fact]
+        public void Discovery_without_any_connection_should_fail_with_a_configuration_exception()
+        {
+            using var system = CreateSystem("no-connection-spec", """service-name = "shop" """);
+
+            var exception = Assert.ThrowsAny<Exception>(() => Discovery.Get(system).LoadServiceDiscovery("ravendb"));
+
+            var cause = Assert.IsType<ConfigurationException>(exception.GetBaseException());
+            Assert.Contains("RavenDB discovery has no connection", cause.Message);
+        }
+
+        [Fact]
+        public async Task Discovery_with_its_own_connection_should_use_the_shared_store_of_that_connection()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("own-connection-spec", NodeSettings(store, 18558));
+            var discovery = Discovery.Get(system).Default;
+
+            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
+
+            // The discovery sent its requests through the registry's store for this connection
+            var shared = RavenDbStores.Get(system).GetStore(new RavenDbStoreSettings(store.Urls, store.Database));
+            Assert.True(shared.GetRequestExecutor().NumberOfServerRequests > 0);
+        }
+
+        [Fact]
+        public async Task Discovery_with_a_store_name_should_use_that_store_and_ignore_its_own_connection()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystemWith("store-name-spec", """
+                store-name = "discovery"
+                urls = ["http://127.0.0.1:1"]
+                name = "unreachable"
+                service-name = "shop"
+                public-hostname = "127.0.0.1"
+                public-port = 18558
+                """, other: $$"""akka.ravendb.stores.discovery { urls = ["{{store.Urls[0]}}"], name = "{{store.Database}}" }""");
+            var discovery = Discovery.Get(system).Default;
+
+            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
+        }
+
+        [Fact]
+        public async Task Discovery_without_a_connection_should_use_the_default_store_and_never_dispose_a_store_of_the_application()
+        {
+            using var store = NewDatabase();
+            var disposed = false;
+            store.AfterDispose += (_, _) => disposed = true;
+            var system = CreateSystemWith("default-store-spec", """
+                service-name = "shop"
+                public-hostname = "127.0.0.1"
+                public-port = 18558
+                """, setup: new RavenDbStoresSetup().AddStore(RavenDbStoreSettings.DefaultStoreName, store));
+            var discovery = Discovery.Get(system).Default;
+
+            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
+
+            await system.Terminate();
+            Assert.False(disposed);
+        }
+
+        private static ActorSystem CreateSystemWith(string name, string discovery, string other = "", RavenDbStoresSetup? setup = null)
+        {
+            var config = ConfigurationFactory.ParseString($$"""
+                akka.discovery {
+                    method = ravendb
+                    ravendb {
+                        {{discovery}}
+                    }
+                }
+                {{other}}
+                """).WithFallback(RavenDbDiscoverySettings.DefaultConfiguration);
+
+            var bootstrap = BootstrapSetup.Create().WithConfig(config);
+            return ActorSystem.Create(name, setup is null ? ActorSystemSetup.Create(bootstrap) : bootstrap.And(setup));
         }
     }
 }

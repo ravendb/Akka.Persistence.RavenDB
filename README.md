@@ -247,6 +247,9 @@ Each node stores a document (`akka/discovery/<service name>/<host>:<port>`) with
 and refreshes it every `ttl-heartbeat-interval`. A lookup returns the nodes whose document was refreshed within `stale-ttl-threshold`.
 A node that shuts down gracefully deletes its document; the document of a node that stops unexpectedly expires `ttl` after its last refresh.
 
+The discovery connects through the [shared store](#shared-document-stores) named by `store-name`; otherwise through its own
+`urls` and `name`; otherwise through the default shared store.
+
 Requirements:
   * The database must exist; discovery does not create it.
   * Document expiration should be enabled on the database, so that expired documents are deleted. Lookups ignore stale documents
@@ -273,6 +276,7 @@ akka.discovery.ravendb {
     urls = ["http://localhost:8080"]
     name = "AkkaDiscovery"
     service-name = "my-service"
+    #store-name = ""                          # a shared store; when set, urls, name and certificate-path are not used
     #public-hostname = ""                     # default: akka.remote.dot-netty.tcp.public-hostname, then the machine name
     #public-port = 8558
     #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable

@@ -19,8 +19,34 @@ namespace Akka.Discovery.RavenDb.Tests
             var config = RavenDbDiscoverySettings.DefaultConfiguration.GetConfig(RavenDbDiscoverySettings.ConfigPath);
 
             Assert.Equal("Akka.Discovery.RavenDb.RavenDbServiceDiscovery, Akka.Discovery.RavenDb", config.GetString("class"));
+            Assert.Equal("", config.GetString("store-name"));
             Assert.Empty(config.GetStringList("urls"));
             Assert.Equal("", config.GetString("name"));
+        }
+
+        [Fact]
+        public void Store_name_should_win_over_the_own_connection()
+        {
+            var settings = Create("""
+                                  store-name = "discovery"
+                                  urls = ["http://localhost:8080"]
+                                  certificate-path = "C:\\certs\\client.pfx"
+                                  """);
+
+            Assert.Equal("discovery", settings.StoreName);
+            Assert.Empty(settings.Urls);
+            Assert.Null(settings.DatabaseName);
+            Assert.Null(settings.CertificatePath);
+        }
+
+        [Fact]
+        public void No_connection_should_mean_the_default_store()
+        {
+            var settings = Create("");
+
+            Assert.Null(settings.StoreName);
+            Assert.Empty(settings.Urls);
+            Assert.Null(settings.DatabaseName);
         }
 
         [Fact]

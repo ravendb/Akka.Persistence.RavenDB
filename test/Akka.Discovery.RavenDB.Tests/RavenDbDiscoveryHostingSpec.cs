@@ -1,5 +1,6 @@
 using Akka.Actor;
 using Akka.Hosting;
+using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -149,27 +150,60 @@ namespace Akka.Discovery.RavenDb.Tests
             {
                 // The default discovery method is the one Cluster Bootstrap uses
                 var system = host.Services.GetRequiredService<ActorSystem>();
-                var discovery = Assert.IsType<RavenDbServiceDiscovery>(Discovery.Get(system).Default);
-
-                // The node registers in the background, so the first lookups may be empty
-                var deadline = DateTime.UtcNow + WaitTimeout;
-                ServiceDiscovery.Resolved resolved;
-                while ((resolved = await discovery.Lookup(new Lookup("shop"), TimeSpan.FromSeconds(3))).Addresses.IsEmpty)
-                {
-                    if (DateTime.UtcNow > deadline)
-                        throw new TimeoutException($"Timed out after {WaitTimeout} waiting for this node to register");
-
-                    await Task.Delay(200);
-                }
-
-                var target = Assert.Single(resolved.Addresses);
-                Assert.Equal("127.0.0.1", target.Host);
-                Assert.Equal(18558, target.Port);
+                await AssertFindsThisNodeAsync(Assert.IsType<RavenDbServiceDiscovery>(Discovery.Get(system).Default));
             }
             finally
             {
                 await host.StopAsync();
             }
+        }
+
+        [Fact]
+        public async Task Discovery_should_use_the_shared_store_named_in_the_options()
+        {
+            using var store = NewDatabase();
+            using var host = new HostBuilder()
+                .ConfigureServices(services => services.AddAkka("hosting-discovery-spec", builder => builder
+                    .WithRavenDbStore("discovery", store.Urls, store.Database)
+                    .WithRavenDbDiscovery(options =>
+                    {
+                        options.StoreName = "discovery";
+                        options.ServiceName = "shop";
+                        options.HostName = "127.0.0.1";
+                        options.Port = 18558;
+                    })))
+                .Build();
+            await host.StartAsync();
+
+            try
+            {
+                var system = host.Services.GetRequiredService<ActorSystem>();
+                Assert.Equal("discovery", ReadSettings(system.Settings.Config).StoreName);
+
+                await AssertFindsThisNodeAsync(Discovery.Get(system).Default);
+            }
+            finally
+            {
+                await host.StopAsync();
+            }
+        }
+
+        // The node registers in the background, so the first lookups may be empty
+        private static async Task AssertFindsThisNodeAsync(ServiceDiscovery discovery)
+        {
+            var deadline = DateTime.UtcNow + WaitTimeout;
+            ServiceDiscovery.Resolved resolved;
+            while ((resolved = await discovery.Lookup(new Lookup("shop"), TimeSpan.FromSeconds(3))).Addresses.IsEmpty)
+            {
+                if (DateTime.UtcNow > deadline)
+                    throw new TimeoutException($"Timed out after {WaitTimeout} waiting for this node to register");
+
+                await Task.Delay(200);
+            }
+
+            var target = Assert.Single(resolved.Addresses);
+            Assert.Equal("127.0.0.1", target.Host);
+            Assert.Equal(18558, target.Port);
         }
     }
 }

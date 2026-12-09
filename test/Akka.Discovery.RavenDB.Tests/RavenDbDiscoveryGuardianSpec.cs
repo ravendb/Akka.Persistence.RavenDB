@@ -38,6 +38,9 @@ namespace Akka.Discovery.RavenDb.Tests
                 name = "Discovery"
                 """));
 
+        private static IDocumentStore UnreachableStore()
+            => new DocumentStore { Urls = ["http://127.0.0.1:1"], Database = "Discovery" }.Initialize();
+
         private static Task<IReadOnlyList<DiscoveryMember>> LookupAsync(IActorRef guardian, string service = "shop")
             => guardian.Ask<IReadOnlyList<DiscoveryMember>>(new Lookup(service), AskTimeout);
 
@@ -92,7 +95,7 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             await StoreMemberAsync(store, "node-2");
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store)));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store), store));
 
             await WaitUntilRegisteredAsync(guardian);
 
@@ -106,7 +109,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "ttl-heartbeat-interval = 500ms")));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "ttl-heartbeat-interval = 500ms"), store));
             await WaitUntilRegisteredAsync(guardian);
             var registered = (await LookupAsync(guardian)).Single().LastUpdate;
 
@@ -118,7 +121,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store)));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store), store));
             await WaitUntilRegisteredAsync(guardian);
             var warnings = WarningsProbe(system);
 
@@ -130,7 +133,8 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Lookup_before_registration_should_return_an_empty_list_at_once()
         {
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(UnreachableSettings()));
+            using var unreachable = UnreachableStore();
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(UnreachableSettings(), unreachable));
 
             Assert.Empty(await LookupAsync(guardian));
         }
@@ -142,7 +146,7 @@ namespace Akka.Discovery.RavenDb.Tests
             await SetDatabaseDisabledAsync(store, true);
             using var system = ActorSystem.Create("guardian-spec");
             var warnings = WarningsProbe(system);
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store)));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store), store));
 
             await ExpectWarningAsync(warnings, "Failed to register this node in RavenDB, retrying");
             await ExpectWarningAsync(warnings, "Failed to register this node in RavenDB, retrying");
@@ -156,7 +160,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store)));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store), store));
             await WaitUntilRegisteredAsync(guardian);
             var first = new TestProbe(system, new XunitAssertions());
             var second = new TestProbe(system, new XunitAssertions());
@@ -178,7 +182,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store)));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store), store));
             await WaitUntilRegisteredAsync(guardian);
             var warnings = WarningsProbe(system);
             var first = new TestProbe(system, new XunitAssertions());
@@ -204,7 +208,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "ttl-heartbeat-interval = 500ms")));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "ttl-heartbeat-interval = 500ms"), store));
             await WaitUntilRegisteredAsync(guardian);
             var watcher = new TestProbe(system, new XunitAssertions());
             watcher.Watch(guardian);
@@ -223,7 +227,8 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Stop_before_registration_should_reply_and_stop_the_guardian()
         {
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(UnreachableSettings()));
+            using var unreachable = UnreachableStore();
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(UnreachableSettings(), unreachable));
             var watcher = new TestProbe(system, new XunitAssertions());
             watcher.Watch(guardian);
 
@@ -238,7 +243,7 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             await StoreMemberAsync(store, "node-2");
             using var system = ActorSystem.Create("guardian-spec");
-            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "read-only = true")));
+            var guardian = system.ActorOf(RavenDbDiscoveryGuardian.Props(CreateNodeSettings(store, "read-only = true"), store));
 
             // Lookups that arrive before the guardian started are answered with an empty list
             await WaitUntilAsync(async () => (await LookupAsync(guardian)).Count > 0, "a lookup returns the other node");
