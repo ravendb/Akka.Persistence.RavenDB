@@ -222,6 +222,20 @@ namespace Akka.Persistence.RavenDb.Hosting
         ///     </para>
         ///     <b>Default</b>: <c>true</c>
         /// </param>
+        /// <param name="journalBuilder">
+        ///     <para>
+        ///         An <see cref="Action{T}"/> used to configure an <see cref="AkkaPersistenceJournalBuilder"/> instance.
+        ///         Ignored when <paramref name="journalOptionConfigurator"/> is null.
+        ///     </para>
+        ///     <i>Default</i>: <c>null</c>
+        /// </param>
+        /// <param name="snapshotBuilder">
+        ///     <para>
+        ///         An <see cref="Action{T}"/> used to configure an <see cref="AkkaPersistenceSnapshotBuilder"/> instance,
+        ///         for example to add a health check. Ignored when <paramref name="snapshotOptionConfigurator"/> is null.
+        ///     </para>
+        ///     <i>Default</i>: <c>null</c>
+        /// </param>
         /// <returns>
         ///     The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.
         /// </returns>
@@ -232,7 +246,9 @@ namespace Akka.Persistence.RavenDb.Hosting
             this AkkaConfigurationBuilder builder,
             Action<RavenDbJournalOptions>? journalOptionConfigurator = null,
             Action<RavenDbSnapshotOptions>? snapshotOptionConfigurator = null,
-            bool isDefaultPlugin = true)
+            bool isDefaultPlugin = true,
+            Action<AkkaPersistenceJournalBuilder>? journalBuilder = null,
+            Action<AkkaPersistenceSnapshotBuilder>? snapshotBuilder = null)
         {
             if (journalOptionConfigurator is null && snapshotOptionConfigurator is null)
                 throw new ArgumentException($"{nameof(journalOptionConfigurator)} and {nameof(snapshotOptionConfigurator)} could not both be null");
@@ -251,7 +267,7 @@ namespace Akka.Persistence.RavenDb.Hosting
                 snapshotOptionConfigurator(snapshotOptions);
             }
 
-            return builder.WithRavenDbPersistence(journalOptions, snapshotOptions);
+            return builder.WithRavenDbPersistence(journalOptions, snapshotOptions, journalBuilder, snapshotBuilder);
         }
 
         /// <summary>
@@ -446,5 +462,14 @@ namespace Akka.Persistence.RavenDb.Hosting
             RavenDbSnapshotOptions? snapshotOptions,
             Action<AkkaPersistenceJournalBuilder>? journalBuilder)
             => WithRavenDbPersistence(builder, journalOptions, snapshotOptions, journalBuilder, snapshotBuilder: null);
+
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static AkkaConfigurationBuilder WithRavenDbPersistence(
+            this AkkaConfigurationBuilder builder,
+            Action<RavenDbJournalOptions>? journalOptionConfigurator,
+            Action<RavenDbSnapshotOptions>? snapshotOptionConfigurator,
+            bool isDefaultPlugin)
+            => WithRavenDbPersistence(builder, journalOptionConfigurator, snapshotOptionConfigurator, isDefaultPlugin,
+                journalBuilder: null, snapshotBuilder: null);
     }
 }
