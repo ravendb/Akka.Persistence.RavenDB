@@ -2,11 +2,13 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
 using Akka.Persistence.RavenDb.Hosting;
+using Akka.Persistence.RavenDb.Journal.Types;
 using Akka.RavenDb.Common;
 using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Conventions;
 using Raven.Client.Http;
 
 namespace Akka.Persistence.RavenDb.Tests
@@ -170,6 +172,34 @@ namespace Akka.Persistence.RavenDb.Tests
         }
 
         [Fact]
+        public void Shared_store_with_optimistic_concurrency_should_throw()
+        {
+            using var store = NewStore("Events", LoadBalanceBehavior.UseSessionContext, conventions => conventions.UseOptimisticConcurrency = true);
+            using var system = CreateSystemWith(store);
+
+            var exception = Assert.Throws<ConfigurationException>(() => new RavenDbStore(JournalConfiguration(system), system));
+
+            Assert.Contains("must not use optimistic concurrency", exception.Message);
+        }
+
+        [Theory]
+        [InlineData(typeof(Journal.Types.Event))]
+        [InlineData(typeof(EventMetadata))]
+        [InlineData(typeof(UniqueActor))]
+        [InlineData(typeof(Snapshot.Types.Snapshot))]
+        public void Shared_store_with_other_collection_names_should_throw(Type renamed)
+        {
+            // The document IDs and indexes of the plugin are built from the collection names
+            using var store = NewStore("Events", LoadBalanceBehavior.UseSessionContext, conventions => conventions.FindCollectionName = type =>
+                type == renamed ? "App" + DocumentConventions.DefaultGetCollectionName(type) : DocumentConventions.DefaultGetCollectionName(type));
+            using var system = CreateSystemWith(store);
+
+            var exception = Assert.Throws<ConfigurationException>(() => new RavenDbStore(JournalConfiguration(system), system));
+
+            Assert.Contains($"must use the default collection name for {renamed.Name}", exception.Message);
+        }
+
+        [Fact]
         public void Shared_store_without_a_database_should_throw()
         {
             using var store = NewStore(null, LoadBalanceBehavior.UseSessionContext);
@@ -213,13 +243,17 @@ namespace Akka.Persistence.RavenDb.Tests
                 .And(new RavenDbStoresSetup().AddStore("events", store)));
 
         // A DocumentStore connects on its first request, so a store that is never used needs no server
-        private static IDocumentStore NewStore(string databaseName,LoadBalanceBehavior loadBalanceBehavior)
-            => new DocumentStore
+        private static IDocumentStore NewStore(string databaseName, LoadBalanceBehavior loadBalanceBehavior, Action<DocumentConventions> configure = null)
+        {
+            var store = new DocumentStore
             {
                 Urls = RavenDbFixture.Urls,
                 Database = databaseName,
                 Conventions = { LoadBalanceBehavior = loadBalanceBehavior }
-            }.Initialize();
+            };
+            configure?.Invoke(store.Conventions);
+            return store.Initialize();
+        }
 
         private static string NewDatabaseName() => $"{nameof(RavenDbSharedStoreSpec)}_{Guid.NewGuid():N}";
 

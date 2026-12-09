@@ -5,6 +5,7 @@ using Akka.Persistence.RavenDb.Journal.Types;
 using Akka.RavenDb.Common;
 using Nito.AsyncEx;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Conventions;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Exceptions;
@@ -58,6 +59,8 @@ namespace Akka.Persistence.RavenDb
             _instance = new Lazy<DocumentStore>(() => store);
         }
 
+        private static readonly Type[] StoredTypes = [typeof(Journal.Types.Event), typeof(EventMetadata), typeof(UniqueActor), typeof(Snapshot.Types.Snapshot)];
+
         private static DocumentStore GetSharedStore(string storeName, RavenDbStores stores)
         {
             // Throws a ConfigurationException when the store is not configured
@@ -73,6 +76,18 @@ namespace Akka.Persistence.RavenDb
             if (store.Conventions.LoadBalanceBehavior != LoadBalanceBehavior.UseSessionContext)
                 throw new ConfigurationException(
                     $"RavenDB store '{storeName}' must use {nameof(LoadBalanceBehavior)}.{nameof(LoadBalanceBehavior.UseSessionContext)} to be used by the persistence plugin");
+
+            // The journal writes in cluster-wide transactions, which do not support optimistic concurrency
+            if (store.Conventions.UseOptimisticConcurrency)
+                throw new ConfigurationException($"RavenDB store '{storeName}' must not use optimistic concurrency to be used by the persistence plugin");
+
+            // The document IDs and indexes of the plugin are built from the collection names, so other names would hide the stored data
+            foreach (var type in StoredTypes)
+            {
+                if (store.Conventions.FindCollectionName(type) != DocumentConventions.DefaultGetCollectionName(type))
+                    throw new ConfigurationException(
+                        $"RavenDB store '{storeName}' must use the default collection name for {type.Name} to be used by the persistence plugin");
+            }
 
             return store;
         }
