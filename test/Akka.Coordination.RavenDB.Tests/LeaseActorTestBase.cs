@@ -1,4 +1,3 @@
-using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
 using Akka.TestKit;
