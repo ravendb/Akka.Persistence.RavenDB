@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.Configuration;
@@ -129,6 +131,34 @@ namespace Akka.RavenDb.Common.Tests
 
             Assert.NotNull(stores.GetStore("default"));
             Assert.Equal(2, calls);
+        }
+
+        [Fact]
+        public void Store_should_load_its_certificate_and_try_again_when_the_certificate_failed_to_load()
+        {
+            var certificatePath = Path.Combine(Path.GetTempPath(), $"stores-{Guid.NewGuid():N}.pfx");
+            try
+            {
+                // Initialize() doesn't connect, so an unreachable HTTPS URL is enough
+                var connection = new RavenDbStoreSettings(["https://127.0.0.1:1"], "Akka", certificatePath);
+                var stores = CreateStores("");
+
+                // The certificate file doesn't exist yet
+                Assert.ThrowsAny<Exception>(() => stores.GetStore(connection));
+
+                using (var rsa = RSA.Create(2048))
+                {
+                    var request = new CertificateRequest("CN=stores-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+                    File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx));
+                }
+
+                Assert.Equal("CN=stores-test", stores.GetStore(connection).Certificate.Subject);
+            }
+            finally
+            {
+                File.Delete(certificatePath);
+            }
         }
 
         [Fact]

@@ -34,5 +34,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Akka.Coordination.RavenDB\Akka.Coordination.RavenDb.csproj" />
+    <ProjectReference Include="..\..\src\Akka.RavenDB.Common.Hosting\Akka.RavenDb.Common.Hosting.csproj" />
   </ItemGroup>
 </Project>
