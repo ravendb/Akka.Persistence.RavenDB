@@ -5,8 +5,10 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
 using Akka.Event;
+using Akka.RavenDb.Common;
 using Akka.Util;
 using Akka.Util.Internal;
+using Raven.Client.Documents;
 
 namespace Akka.Coordination.RavenDb
 {
@@ -48,12 +50,27 @@ namespace Akka.Coordination.RavenDb
                     $"RavenDB lease setting 'heartbeat-interval' ({timeoutSettings.HeartbeatInterval}) must be less than a third of " +
                     $"'heartbeat-timeout' ({timeoutSettings.HeartbeatTimeout})");
 
-            var store = RavenDbLeaseStores.Get(system).GetStore(RavenDbLeaseSettings.Create(settings.LeaseConfig));
+            var store = GetStore(RavenDbLeaseSettings.Create(settings.LeaseConfig), RavenDbStores.Get(system));
             _leaseActor = system.SystemActorOf(
                 LeaseActor.Props(new RavenDbLeaseApi(store), settings, _granted).WithDeploy(Deploy.Local),
                 $"RavenDbLease{LeaseCounter.GetAndIncrement()}");
 
             _log.Debug("Started lease actor [{0}] for lease [{1}], owner [{2}]", _leaseActor, settings.LeaseName, settings.OwnerName);
+        }
+
+        // The stores are shared, so all the leases of one connection (Sharding makes one per shard) use one store
+        private static IDocumentStore GetStore(RavenDbLeaseSettings settings, RavenDbStores stores)
+        {
+            if (settings.StoreName is not null)
+                return stores.GetStore(settings.StoreName);
+
+            if (settings.Name is not null)
+                return stores.GetStore(new RavenDbStoreSettings(settings.Urls, settings.Name, settings.CertificatePath));
+
+            return stores.FindStore(RavenDbStoreSettings.DefaultStoreName)
+                   ?? throw new ConfigurationException(
+                       "RavenDB lease has no connection: set 'store-name', or 'urls' and 'name', or configure the default store " +
+                       $"'{RavenDbStoreSettings.ConfigPath}.{RavenDbStoreSettings.DefaultStoreName}'");
         }
 
         public override bool CheckLease() => _granted.Value;

@@ -12,6 +12,7 @@ namespace Akka.Coordination.RavenDb.Tests
         public void Default_configuration_should_have_expected_values()
         {
             Assert.Equal("Akka.Coordination.RavenDb.RavenDbLease, Akka.Coordination.RavenDb", Default.GetString("lease-class"));
+            Assert.Equal("", Default.GetString("store-name"));
             Assert.Empty(Default.GetStringList("urls"));
             Assert.Equal("", Default.GetString("name"));
 
@@ -60,6 +61,30 @@ namespace Akka.Coordination.RavenDb.Tests
             var e = Assert.Throws<ConfigurationException>(() => RavenDbLeaseSettings.Create(WithFallback("""urls = ["http://localhost:8080"]""")));
 
             Assert.Equal("RavenDB lease setting 'name' must be provided", e.Message);
+        }
+
+        [Fact]
+        public void Store_name_should_win_over_the_own_connection()
+        {
+            var settings = RavenDbLeaseSettings.Create(WithFallback("""
+                                                                    store-name = "leases"
+                                                                    urls = ["http://localhost:8080"]
+                                                                    """));
+
+            Assert.Equal("leases", settings.StoreName);
+            Assert.Empty(settings.Urls);
+            Assert.Null(settings.Name);
+            Assert.Null(settings.CertificatePath);
+        }
+
+        [Fact]
+        public void No_connection_should_mean_the_default_store()
+        {
+            var settings = RavenDbLeaseSettings.Create(Default);
+
+            Assert.Null(settings.StoreName);
+            Assert.Empty(settings.Urls);
+            Assert.Null(settings.Name);
         }
 
         private static Config WithFallback(string hocon) => ConfigurationFactory.ParseString(hocon).WithFallback(Default);

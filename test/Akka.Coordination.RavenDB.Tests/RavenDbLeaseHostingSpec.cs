@@ -1,6 +1,8 @@
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
+using Akka.RavenDb.Common;
+using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -64,6 +66,34 @@ namespace Akka.Coordination.RavenDb.Tests
 
             Assert.Equal("leases", config.GetString("name"));
             Assert.Equal(typeof(RavenDbLease), Type.GetType(config.GetString("lease-class")));
+        }
+
+        [Fact]
+        public async Task Lease_should_use_the_shared_store_named_in_the_options()
+        {
+            using var store = NewDatabase();
+            using var host = new HostBuilder()
+                .ConfigureServices(services => services.AddAkka("hosting-lease-spec", builder => builder
+                    .WithRavenDbStore("leases", store.Urls, store.Database)
+                    .WithRavenDbLease(options => options.StoreName = "leases")))
+                .Build();
+            await host.StartAsync();
+
+            try
+            {
+                var system = host.Services.GetRequiredService<ActorSystem>();
+                Assert.Equal("leases", system.Settings.Config.GetString($"{RavenDbLeaseSettings.ConfigPath}.store-name"));
+
+                var lease = LeaseProvider.Get(system).GetLease("test-lease", RavenDbLeaseSettings.ConfigPath, "owner-1");
+                Assert.True(await lease.Acquire());
+
+                // The lease used the shared store, which sent the requests
+                Assert.True(RavenDbStores.Get(system).GetStore("leases").GetRequestExecutor().NumberOfServerRequests > 0);
+            }
+            finally
+            {
+                await host.StopAsync();
+            }
         }
 
         [Fact]

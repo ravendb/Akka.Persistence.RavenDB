@@ -1,8 +1,8 @@
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
+using Akka.RavenDb.Common;
 using Raven.Client.Documents;
 
 namespace Akka.Coordination.RavenDb.Tests
@@ -155,58 +155,67 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public void Leases_of_one_connection_should_share_one_document_store()
+        public async Task Lease_with_its_own_connection_should_use_the_shared_store_of_that_connection()
         {
             using var store = NewDatabase();
             using var system = CreateSystem(store);
-            var settings = RavenDbLeaseSettings.Create(system.Settings.Config.GetConfig(RavenDbLeaseSettings.ConfigPath));
 
-            var stores = RavenDbLeaseStores.Get(system);
+            Assert.True(await GetLease(system, "owner-1").Acquire());
 
-            Assert.Same(stores.GetStore(settings), stores.GetStore(settings));
+            // The lease sent its requests through the registry's store for this connection
+            var shared = RavenDbStores.Get(system).GetStore(new RavenDbStoreSettings(store.Urls, store.Database));
+            Assert.True(shared.GetRequestExecutor().NumberOfServerRequests > 0);
         }
 
         [Fact]
-        public void Store_that_failed_to_be_created_should_be_created_again_on_the_next_call()
-        {
-            var certificatePath = Path.Combine(Path.GetTempPath(), $"lease-{Guid.NewGuid():N}.pfx");
-            try
-            {
-                // Initialize() doesn't connect, so an unreachable HTTPS URL is enough
-                using var system = CreateSystem("https://127.0.0.1:1", "leases", $"certificate-path = \"{certificatePath.Replace("\\", "\\\\")}\"");
-                var settings = RavenDbLeaseSettings.Create(system.Settings.Config.GetConfig(RavenDbLeaseSettings.ConfigPath));
-                var stores = RavenDbLeaseStores.Get(system);
-
-                // The certificate file doesn't exist yet
-                Assert.ThrowsAny<Exception>(() => stores.GetStore(settings));
-
-                using (var rsa = RSA.Create(2048))
-                {
-                    var request = new CertificateRequest("CN=lease-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
-                    File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx));
-                }
-
-                Assert.NotNull(stores.GetStore(settings));
-            }
-            finally
-            {
-                File.Delete(certificatePath);
-            }
-        }
-
-        [Fact]
-        public async Task Document_stores_should_be_disposed_when_the_actor_system_terminates()
+        public async Task Lease_with_a_store_name_should_use_that_store_and_ignore_its_own_connection()
         {
             using var store = NewDatabase();
-            var system = CreateSystem(store);
-            var settings = RavenDbLeaseSettings.Create(system.Settings.Config.GetConfig(RavenDbLeaseSettings.ConfigPath));
+            using var system = CreateSystemWith(
+                lease: """
+                       store-name = "leases"
+                       urls = ["http://127.0.0.1:1"]
+                       name = "unreachable"
+                       """,
+                other: $$"""akka.ravendb.stores.leases { urls = ["{{store.Urls[0]}}"], name = "{{store.Database}}" }""");
+
+            Assert.True(await GetLease(system, "owner-1").Acquire());
+        }
+
+        [Fact]
+        public async Task Lease_without_a_connection_should_use_the_default_store_and_never_dispose_a_store_of_the_application()
+        {
+            using var store = NewDatabase();
             var disposed = false;
-            RavenDbLeaseStores.Get(system).GetStore(settings).AfterDispose += (_, _) => disposed = true;
+            store.AfterDispose += (_, _) => disposed = true;
+            var system = CreateSystemWith(lease: "", setup: new RavenDbStoresSetup().AddStore(RavenDbStoreSettings.DefaultStoreName, store));
+
+            Assert.True(await GetLease(system, "owner-1").Acquire());
 
             await system.Terminate();
+            Assert.False(disposed);
+        }
 
-            Assert.True(disposed);
+        [Fact]
+        public void Lease_without_any_connection_should_not_be_created()
+        {
+            using var system = CreateSystemWith(lease: "");
+
+            var e = Assert.ThrowsAny<Exception>(() => GetLease(system, "owner-1"));
+            Assert.Contains("RavenDB lease has no connection", e.ToString());
+        }
+
+        private static ActorSystem CreateSystemWith(string lease, string other = "", RavenDbStoresSetup? setup = null)
+        {
+            var config = ConfigurationFactory.ParseString($$"""
+                akka.coordination.lease.ravendb {
+                    {{lease}}
+                }
+                {{other}}
+                """).WithFallback(RavenDbLease.DefaultConfiguration);
+
+            var bootstrap = BootstrapSetup.Create().WithConfig(config);
+            return ActorSystem.Create("lease-spec", setup is null ? ActorSystemSetup.Create(bootstrap) : bootstrap.And(setup));
         }
     }
 }

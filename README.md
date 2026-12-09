@@ -200,6 +200,9 @@ Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds th
 Writes are conditional on the value's index, so only one node can hold the lease. If the owner stops sending heartbeats,
 another node may take the lease once the last heartbeat is older than `heartbeat-timeout` minus two heartbeat intervals.
 
+The lease connects through the [shared store](#shared-document-stores) named by `store-name`; otherwise through its own
+`urls` and `name`; otherwise through the default shared store.
+
 Requirements:
   * The database must exist; the lease does not create it.
   * The clocks of the nodes must be synchronized.
@@ -225,6 +228,7 @@ With _HOCON_, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a f
 akka.cluster.singleton.use-lease = "akka.coordination.lease.ravendb"
 
 akka.coordination.lease.ravendb {
+    #store-name = ""                          # a shared store; when set, urls, name and certificate-path are not used
     urls = ["http://localhost:8080"]
     name = "AkkaLeases"
     #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable

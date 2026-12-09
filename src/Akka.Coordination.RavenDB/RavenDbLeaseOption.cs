@@ -13,6 +13,13 @@ namespace Akka.Coordination.RavenDb
     public sealed class RavenDbLeaseOption : LeaseOptionBase
     {
         /// <summary>
+        /// Name of the shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>, for example added with <c>WithRavenDbStore</c>) that holds the leases.
+        /// When set, <see cref="Urls"/>, <see cref="Name"/> and <see cref="CertificatePath"/> are not used. When neither this nor
+        /// <see cref="Urls"/> and <see cref="Name"/> are set, the lease uses the default shared store.
+        /// </summary>
+        public string? StoreName { get; set; }
+
+        /// <summary>
         /// URLs of the RavenDB cluster.
         /// </summary>
         public string[]? Urls { get; set; }
@@ -53,6 +60,9 @@ namespace Akka.Coordination.RavenDb
             var sb = new StringBuilder();
             sb.AppendLine($"{ConfigPath} {{");
             sb.AppendLine($"lease-class = {Class.AssemblyQualifiedName!.ToHocon()}");
+
+            if (StoreName is not null)
+                sb.AppendLine($"store-name = {StoreName.ToHocon()}");
 
             if (Urls is { Length: > 0 })
                 sb.AppendLine($"urls = [{string.Join(",", Urls.Select(url => url.ToHocon()))}]");
