@@ -21,6 +21,12 @@ namespace Akka.Persistence.RavenDb
         public readonly Action<DocumentConventions>? ModifyDocumentConventions;
 
         /// <summary>
+        /// Name of the shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>) to use instead of the plugin's own connection, or null.
+        /// When set, the connection and conventions settings are not used, and the plugin never disposes the shared store.
+        /// </summary>
+        public readonly string? StoreName;
+
+        /// <summary>
         /// Flag determining whether the database should be automatically initialized.
         /// </summary>
         public bool AutoInitialize { get; private set; }
@@ -40,9 +46,13 @@ namespace Akka.Persistence.RavenDb
             SaveChangesTimeout = config.GetTimeSpan("save-changes-timeout", TimeSpan.FromSeconds(30));
             HealthCheckTimeout = config.GetTimeSpan("health-check-timeout", TimeSpan.FromSeconds(5));
 
+            var storeName = config.GetString("store-name");
+            StoreName = string.IsNullOrWhiteSpace(storeName) ? null : storeName;
+
             var setup = GetSetup(system);
 
-            Certificate = GetCertificate(setup);
+            // A shared store brings its own connection, so the plugin's certificate is not loaded
+            Certificate = StoreName is null ? GetCertificate(setup) : null;
             ModifyDocumentConventions = setup.ModifyDocumentConventions;
         }
 

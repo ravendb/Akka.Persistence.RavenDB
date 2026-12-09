@@ -36,7 +36,7 @@ namespace Akka.Persistence.RavenDb.Query
             _journalRef = Persistence.Instance.Apply(system).JournalFor("");
             _serialization = system.Serialization;//TODO move to configuration class?
             Storage = system.WithExtension<RavenDbPersistence, RavenDbPersistenceProvider>();
-            _store ??= new RavenDbStore(Storage.JournalConfiguration); //TODO stav: eventually remove
+            _store ??= new RavenDbStore(Storage.JournalConfiguration, system); //TODO stav: eventually remove
         }
 
         public class CreateIndexesMessage
