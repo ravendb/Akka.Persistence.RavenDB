@@ -146,6 +146,30 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
+        public async Task Update_should_work_on_a_store_with_optimistic_concurrency()
+        {
+            using var database = NewDatabase();
+
+            // A shared application store may enable optimistic concurrency for all its sessions
+            using var store = new DocumentStore
+            {
+                Urls = database.Urls,
+                Database = database.Database,
+                Conventions = { UseOptimisticConcurrency = true }
+            }.Initialize();
+
+            var client = CreateClient(store);
+            await client.GetOrCreateAsync(CancellationToken.None);
+
+            var before = DateTimeOffset.UtcNow;
+            await client.UpdateAsync(CancellationToken.None);
+
+            var (stored, _) = await LoadAsync(store, "akka/discovery/shop/node-1:8558");
+            Assert.NotNull(stored);
+            Assert.True(stored.LastUpdate >= before);
+        }
+
+        [Fact]
         public async Task Update_and_remove_should_throw_before_the_node_is_registered()
         {
             using var store = NewDatabase();

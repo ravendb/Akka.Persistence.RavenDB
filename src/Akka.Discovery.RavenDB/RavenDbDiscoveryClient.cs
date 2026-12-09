@@ -100,6 +100,9 @@ namespace Akka.Discovery.RavenDb
         private async Task UpdateCoreAsync(DiscoveryMember member, CancellationToken token)
         {
             using var session = _store.OpenAsyncSession();
+
+            // The document is overwritten without being loaded, which optimistic concurrency (a store-wide convention) would reject
+            session.Advanced.UseOptimisticConcurrency = false;
             var now = DateTimeOffset.UtcNow;
 
             member.LastUpdate = now;
