@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Event;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
 using Raven.Client.Http;
@@ -25,11 +26,13 @@ namespace Akka.RavenDb.Common
         private readonly Dictionary<string, IDocumentStore> _byName = new(StringComparer.Ordinal);
         private readonly Dictionary<string, IDocumentStore> _byConnection = new(StringComparer.Ordinal);
         private readonly List<IDocumentStore> _ownedStores = new();
+        private readonly ILoggingAdapter _log;
         private bool _terminated;
 
         internal RavenDbStores(ExtendedActorSystem system)
         {
             _config = system.Settings.Config;
+            _log = Logging.GetLogger(system, typeof(RavenDbStores));
 
             // Copied, so changes to the setup after the actor system started have no effect
             var setup = system.Settings.Setup.Get<RavenDbStoresSetup>();
@@ -120,7 +123,7 @@ namespace Akka.RavenDb.Common
 
         private IDocumentStore GetOrCreateStore(RavenDbStoreSettings settings)
         {
-            var key = $"{string.Join(",", settings.Urls)}|{settings.DatabaseName}|{settings.CertificatePath}";
+            var key = ConnectionKey(settings);
             if (_byConnection.TryGetValue(key, out var store) == false)
             {
                 store = CreateStore(settings, configure: null);
@@ -128,6 +131,17 @@ namespace Akka.RavenDb.Common
             }
 
             return store;
+        }
+
+        // RavenDB database names are case-insensitive, and the order and trailing slashes of the URLs don't change the cluster
+        private static string ConnectionKey(RavenDbStoreSettings settings)
+        {
+            var urls = new string[settings.Urls.Length];
+            for (var i = 0; i < urls.Length; i++)
+                urls[i] = settings.Urls[i].TrimEnd('/').ToLowerInvariant();
+
+            Array.Sort(urls, StringComparer.Ordinal);
+            return $"{string.Join(",", urls)}|{settings.DatabaseName.ToLowerInvariant()}|{settings.CertificatePath}";
         }
 
         private IDocumentStore CreateStore(RavenDbStoreSettings settings, Action<DocumentConventions>? configure)
@@ -173,7 +187,17 @@ namespace Akka.RavenDb.Common
 
             // No store is added after _terminated is set, so the list is read outside the lock
             foreach (var store in _ownedStores)
-                store.Dispose();
+            {
+                try
+                {
+                    store.Dispose();
+                }
+                catch (Exception e)
+                {
+                    // The other stores are still disposed
+                    _log.Warning(e, "Failed to dispose the RavenDB store of database [{0}]", store.Database);
+                }
+            }
         }
 
         private static string StorePath(string storeName) => $"{RavenDbStoreSettings.ConfigPath}.{storeName}";

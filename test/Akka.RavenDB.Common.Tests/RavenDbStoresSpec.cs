@@ -39,6 +39,18 @@ namespace Akka.RavenDb.Common.Tests
         }
 
         [Fact]
+        public void Connection_should_ignore_the_database_name_case_and_the_url_order_and_trailing_slashes()
+        {
+            var stores = CreateStores(StoreConfig("default", "Akka"));
+            var other = "http://127.0.0.1:2";
+
+            var store = stores.GetStore("default");
+
+            Assert.Same(store, stores.GetStore(new RavenDbStoreSettings([Url + "/"], "AKKA")));
+            Assert.Same(stores.GetStore(new RavenDbStoreSettings([Url, other], "Akka")), stores.GetStore(new RavenDbStoreSettings([other, Url], "akka")));
+        }
+
+        [Fact]
         public void Stores_with_another_connection_should_not_share()
         {
             var stores = CreateStores(StoreConfig("default", "Akka") + StoreConfig("analytics", "Analytics"));
@@ -98,6 +110,20 @@ namespace Akka.RavenDb.Common.Tests
             Assert.Equal(2, disposed);
             Assert.Throws<ObjectDisposedException>(() => stores.GetStore("default"));
             Assert.Throws<ObjectDisposedException>(() => stores.GetStore(new RavenDbStoreSettings([Url], "Akka")));
+        }
+
+        [Fact]
+        public async Task Store_that_fails_to_dispose_should_not_keep_the_other_stores_from_being_disposed()
+        {
+            var system = CreateSystem(StoreConfig("default", "Akka") + StoreConfig("analytics", "Analytics"));
+            var stores = RavenDbStores.Get(system);
+            stores.GetStore("default").AfterDispose += (_, _) => throw new InvalidOperationException("dispose fails");
+            var disposed = false;
+            stores.GetStore("analytics").AfterDispose += (_, _) => disposed = true;
+
+            await system.Terminate();
+
+            Assert.True(disposed);
         }
 
         [Fact]
