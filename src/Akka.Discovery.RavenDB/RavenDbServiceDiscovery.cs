@@ -3,8 +3,11 @@
 
 using System.Collections.Immutable;
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Discovery.RavenDb.Types;
 using Akka.Event;
+using Akka.RavenDb.Common;
+using Raven.Client.Documents;
 
 namespace Akka.Discovery.RavenDb
 {
@@ -46,8 +49,11 @@ namespace Akka.Discovery.RavenDb
             _log = Logging.GetLogger(system, typeof(RavenDbServiceDiscovery));
             var settings = RavenDbDiscoverySettings.Create(system.Settings.Config, config);
 
+            // Initialize() does not connect, so an unreachable RavenDB does not fail here
+            var store = GetStore(settings, RavenDbStores.Get(system));
+
             var id = Interlocked.Increment(ref _lastGuardianId);
-            _guardian = system.SystemActorOf(RavenDbDiscoveryGuardian.Props(settings), $"ravendb-discovery-guardian-{id}");
+            _guardian = system.SystemActorOf(RavenDbDiscoveryGuardian.Props(settings, store), $"ravendb-discovery-guardian-{id}");
 
             // When the node leaves, remove its document so other nodes stop finding it at once
             CoordinatedShutdown.Get(system).AddTask(CoordinatedShutdown.PhaseClusterExiting, $"stop-ravendb-discovery-{id}", async () =>
@@ -67,6 +73,20 @@ namespace Akka.Discovery.RavenDb
             });
 
             _log.Debug("Started RavenDB discovery: {0}", settings);
+        }
+
+        private static IDocumentStore GetStore(RavenDbDiscoverySettings settings, RavenDbStores stores)
+        {
+            if (settings.StoreName is not null)
+                return stores.GetStore(settings.StoreName);
+
+            if (settings.DatabaseName is not null)
+                return stores.GetStore(new RavenDbStoreSettings(settings.Urls, settings.DatabaseName, settings.CertificatePath));
+
+            return stores.FindStore(RavenDbStoreSettings.DefaultStoreName)
+                   ?? throw new ConfigurationException(
+                       "RavenDB discovery has no connection: set 'store-name', or 'urls' and 'name', or configure the default store " +
+                       $"'{RavenDbStoreSettings.ConfigPath}.{RavenDbStoreSettings.DefaultStoreName}'");
         }
 
         /// <summary>

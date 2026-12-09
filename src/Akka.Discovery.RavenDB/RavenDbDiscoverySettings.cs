@@ -21,11 +21,6 @@ namespace Akka.Discovery.RavenDb
         public const string ConfigPath = "akka.discovery.ravendb";
 
         /// <summary>
-        /// Name of the environment variable that holds the password of the client certificate.
-        /// </summary>
-        public const string CertificatePasswordVariable = "RAVEN_CERTIFICATE_PASSWORD";
-
-        /// <summary>
         /// The default values of all settings (the embedded <c>reference.conf</c>).
         /// </summary>
         public static Config DefaultConfiguration
@@ -52,14 +47,21 @@ namespace Akka.Discovery.RavenDb
         public int Port { get; }
 
         /// <summary>
-        /// URLs of the RavenDB cluster.
+        /// Name of the shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>) that holds the discovery documents, or <c>null</c>
+        /// when it is not set. When set, <see cref="Urls"/>, <see cref="DatabaseName"/> and <see cref="CertificatePath"/> are not used.
+        /// When neither this nor <see cref="Urls"/> and <see cref="DatabaseName"/> are set, the discovery uses the default shared store.
+        /// </summary>
+        public string? StoreName { get; }
+
+        /// <summary>
+        /// URLs of the RavenDB cluster, or an empty array when the discovery has no connection of its own.
         /// </summary>
         public string[] Urls { get; }
 
         /// <summary>
-        /// Name of the database that stores the discovery documents.
+        /// Name of the database that stores the discovery documents, or <c>null</c> when the discovery has no connection of its own.
         /// </summary>
-        public string DatabaseName { get; }
+        public string? DatabaseName { get; }
 
         /// <summary>
         /// Path of the client certificate, or <c>null</c> when the database is not secured.
@@ -117,8 +119,9 @@ namespace Akka.Discovery.RavenDb
             string serviceName,
             string hostName,
             int port,
+            string? storeName,
             string[] urls,
-            string databaseName,
+            string? databaseName,
             string? certificatePath,
             TimeSpan ttl,
             TimeSpan ttlHeartbeatInterval,
@@ -131,6 +134,7 @@ namespace Akka.Discovery.RavenDb
             ServiceName = serviceName;
             HostName = hostName;
             Port = port;
+            StoreName = storeName;
             Urls = urls;
             DatabaseName = databaseName;
             CertificatePath = certificatePath;
@@ -174,15 +178,26 @@ namespace Akka.Discovery.RavenDb
             if (port < 1 || port > 65535)
                 throw Invalid("public-port", "must be from 1 to 65535");
 
-            var urls = config.GetStringList("urls")?.ToArray() ?? [];
-            if (urls.Length == 0)
-                throw Invalid("urls", "must contain at least one URL");
+            // A store name wins over the own connection; otherwise urls and name are set together, or neither for the default store
+            string? storeName = config.GetString("store-name");
+            string[] urls = [];
+            string? databaseName = null;
+            string? certificatePath = null;
+            if (string.IsNullOrWhiteSpace(storeName))
+            {
+                storeName = null;
+                urls = config.GetStringList("urls")?.ToArray() ?? [];
+                databaseName = config.GetString("name");
+                var hasName = string.IsNullOrWhiteSpace(databaseName) == false;
+                if (urls.Length == 0 && hasName)
+                    throw Invalid("urls", "must contain at least one URL");
 
-            var databaseName = config.GetString("name");
-            if (string.IsNullOrWhiteSpace(databaseName))
-                throw Invalid("name", "must be provided");
+                if (urls.Length > 0 && hasName == false)
+                    throw Invalid("name", "must be provided");
 
-            var certificatePath = config.GetString("certificate-path");
+                databaseName = hasName ? databaseName : null;
+                certificatePath = config.GetString("certificate-path");
+            }
 
             var ttl = config.GetTimeSpan("ttl");
             if (ttl <= TimeSpan.Zero)
@@ -213,6 +228,7 @@ namespace Akka.Discovery.RavenDb
                 serviceName,
                 hostName!,
                 port,
+                storeName,
                 urls,
                 databaseName,
                 string.IsNullOrWhiteSpace(certificatePath) ? null : certificatePath,
@@ -230,7 +246,7 @@ namespace Akka.Discovery.RavenDb
         /// <inheritdoc/>
         public override string ToString()
             => $"RavenDbDiscoverySettings(ReadOnly: {ReadOnly}, ServiceName: {ServiceName}, HostName: {HostName}, Port: {Port}, " +
-               $"Urls: [{string.Join(", ", Urls)}], DatabaseName: {DatabaseName}, Ttl: {Ttl}, TtlHeartbeatInterval: {TtlHeartbeatInterval}, " +
+               $"StoreName: {StoreName ?? "none"}, Urls: [{string.Join(", ", Urls)}], DatabaseName: {DatabaseName ?? "none"}, Ttl: {Ttl}, TtlHeartbeatInterval: {TtlHeartbeatInterval}, " +
                $"EffectiveStaleTtlThreshold: {EffectiveStaleTtlThreshold}, OperationTimeout: {OperationTimeout}, " +
                $"RetryBackoff: {RetryBackoff}, MaximumRetryBackoff: {MaximumRetryBackoff})";
     }

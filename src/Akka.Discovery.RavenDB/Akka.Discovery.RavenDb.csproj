@@ -24,6 +24,10 @@
     <PackageReference Include="Raven.CodeAnalysis" PrivateAssets="All" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.RavenDB.Common\Akka.RavenDb.Common.csproj" />
+  </ItemGroup>
+
   <!-- The assembly is signed only on Windows (Directory.Build.props), so the friend reference needs the key only there -->
   <ItemGroup>
     <InternalsVisibleTo Include="Akka.Discovery.RavenDb.Tests" Condition="'$(SignAssembly)' != 'true'" />

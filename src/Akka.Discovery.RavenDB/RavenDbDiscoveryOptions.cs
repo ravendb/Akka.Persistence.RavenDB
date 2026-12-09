@@ -52,6 +52,13 @@ namespace Akka.Discovery.RavenDb
         public string? ServiceName { get; set; }
 
         /// <summary>
+        /// Name of the shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>, for example added with <c>WithRavenDbStore</c>) that holds
+        /// the discovery documents. When set, <see cref="Urls"/>, <see cref="Name"/> and <see cref="CertificatePath"/> are not used.
+        /// When neither this nor <see cref="Urls"/> and <see cref="Name"/> are set, the discovery uses the default shared store.
+        /// </summary>
+        public string? StoreName { get; set; }
+
+        /// <summary>
         /// URLs of the RavenDB cluster.
         /// </summary>
         public string[]? Urls { get; set; }
@@ -116,6 +123,9 @@ namespace Akka.Discovery.RavenDb
 
             if (ServiceName is not null)
                 sb.AppendLine($"service-name = {ServiceName.ToHocon()}");
+
+            if (StoreName is not null)
+                sb.AppendLine($"store-name = {StoreName.ToHocon()}");
 
             if (Urls is { Length: > 0 })
                 sb.AppendLine($"urls = [{string.Join(",", Urls.Select(url => url.ToHocon()))}]");
