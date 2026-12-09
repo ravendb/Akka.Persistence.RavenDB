@@ -47,7 +47,8 @@ public interface IRavenDbOptions
     /// <summary>
     /// Name of a shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>, for example added with <c>WithRavenDbStore</c>) to use
     /// instead of the plugin's own connection. When set, the connection and conventions options are not used; the shared store
-    /// must use <c>LoadBalanceBehavior.UseSessionContext</c>, and the plugin never disposes it.
+    /// must use <c>LoadBalanceBehavior.UseSessionContext</c>, keep optimistic concurrency disabled and keep the default collection
+    /// names, and the plugin never disposes it.
     /// </summary>
     public string? StoreName { get; set; }
 

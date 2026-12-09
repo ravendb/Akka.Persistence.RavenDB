@@ -351,7 +351,9 @@ var system = ActorSystem.Create("my-system", setup);
 The journal and the snapshot store use a shared store only when `store-name` is set; otherwise each keeps its own connection.
 With a shared store, the connection and conventions settings of the plugin are not used, the plugin never disposes the store,
 and the store must use `LoadBalanceBehavior.UseSessionContext` (stores created from `akka.ravendb.stores` do), because the
-journal sends the requests of each persistence id to one node. With _Akka.Hosting_:
+journal sends the requests of each persistence id to one node. The store must also keep optimistic concurrency disabled, because
+the journal writes in cluster-wide transactions, and keep the default collection names of the plugin's documents, because the
+document IDs are built from them. The plugin checks these conventions when it starts. With _Akka.Hosting_:
 
 ```csharp
 builder
