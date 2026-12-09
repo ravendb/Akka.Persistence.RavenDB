@@ -35,3 +35,15 @@ jobs:
       env:
         SKIP_PERF: TRUE
       working-directory: ./test/Akka.Persistence.RavenDB.Tests
+
+    - name: Test Common - Release
+      run: dotnet test --configuration Release
+      working-directory: ./test/Akka.RavenDB.Common.Tests
+
+    - name: Test Coordination - Release
+      run: dotnet test --configuration Release
+      working-directory: ./test/Akka.Coordination.RavenDB.Tests
+
+    - name: Test Discovery - Release
+      run: dotnet test --configuration Release
+      working-directory: ./test/Akka.Discovery.RavenDB.Tests
