@@ -256,6 +256,35 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
         }
 
         [Fact]
+        public async Task RavenDbPersistenceWithConfiguratorsRegistersHealthChecksFromJournalAndSnapshotBuilders()
+        {
+            using var host = new HostBuilder()
+                .ConfigureServices((context, services) =>
+                {
+                    services.AddAkka(_actorSystemName, (builder, provider) =>
+                    {
+                        builder.WithRavenDbPersistence(
+                            journal =>
+                            {
+                                journal.Urls = ["http://localhost:8080"];
+                                journal.Name = _databaseName;
+                                journal.AutoInitialize = false;
+                            },
+                            snapshot =>
+                            {
+                                snapshot.Urls = ["http://localhost:8080"];
+                                snapshot.Name = _databaseName;
+                                snapshot.AutoInitialize = false;
+                            },
+                            journalBuilder: journal => journal.WithHealthCheck(),
+                            snapshotBuilder: snapshot => snapshot.WithHealthCheck());
+                    });
+                }).Build();
+
+            await AssertHealthChecksAreRegistered(host, "journal", "snapshot-store");
+        }
+
+        [Fact]
         public void RavenDbPersistenceWithSnapshotBuilderInJournalModeShouldThrow()
         {
             var error = Assert.Throws<Exception>(() => new AkkaConfigurationBuilder(new ServiceCollection(), _actorSystemName)
@@ -280,7 +309,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
                     typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
                 [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
                     typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
-                [typeof(AkkaConfigurationBuilder), typeof(RavenDbJournalOptions), typeof(RavenDbSnapshotOptions), typeof(Action<AkkaPersistenceJournalBuilder>)]
+                [typeof(AkkaConfigurationBuilder), typeof(RavenDbJournalOptions), typeof(RavenDbSnapshotOptions), typeof(Action<AkkaPersistenceJournalBuilder>)],
+                [typeof(AkkaConfigurationBuilder), typeof(Action<RavenDbJournalOptions>), typeof(Action<RavenDbSnapshotOptions>), typeof(bool)]
             ];
 
             foreach (var signature in signatures)
