@@ -4,6 +4,7 @@
   </PropertyGroup>
 
   <ItemGroup Label="Library">
+    <PackageVersion Include="Akka" Version="1.5.75" />
     <PackageVersion Include="Akka.Coordination" Version="1.5.75" />
     <PackageVersion Include="Akka.Discovery" Version="1.5.75" />
     <PackageVersion Include="Akka.Hosting" Version="1.5.75" />

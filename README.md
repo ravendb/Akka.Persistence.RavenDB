@@ -281,3 +281,53 @@ akka.discovery.ravendb {
 
 akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
 ```
+
+## Shared document stores
+
+The `Akka.RavenDB.Common` package keeps RavenDB document stores that the plugins of an actor system can share, so that
+plugins connected to the same database use one store and one connection pool.
+
+Stores have names; the store named `default` is the default store. A store comes from one of two places:
+  * The `akka.ravendb.stores.<name>` configuration section. The store is created on first use, with the RavenDB default conventions
+    and `LoadBalanceBehavior.UseSessionContext`, and disposed when the actor system terminates. Names with the same connection
+    (URLs, database and certificate) share one store, unless their conventions are changed.
+  * A store that the application creates and passes in. The application initializes it and disposes it after the actor system
+    terminates; the plugins never dispose it.
+
+A store name may contain only letters, digits, `-` and `_`, and may be defined in only one of these places.
+
+With _Akka.Hosting_ (package `Akka.RavenDB.Common.Hosting`):
+
+```csharp
+builder
+    .WithRavenDbStore(new[] { "http://localhost:8080" }, "Akka")                   // the default store
+    .WithRavenDbStore("analytics", new[] { "http://localhost:8080" }, "Analytics",
+        configureConventions: conventions => conventions.MaxNumberOfRequestsPerSession = 50)
+    .WithRavenDbStore("external", documentStore);                                  // created by the application
+```
+
+With _HOCON_:
+
+```hocon
+akka.ravendb.stores {
+    default {
+        urls = ["http://localhost:8080"]
+        name = "Akka"
+        #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
+    }
+    analytics {
+        urls = ["http://localhost:8080"]
+        name = "Analytics"
+    }
+}
+```
+
+A store created by the application, and conventions for a configured store, are passed in code with `RavenDbStoresSetup`:
+
+```csharp
+var setup = BootstrapSetup.Create().WithConfig(config)
+    .And(new RavenDbStoresSetup()
+        .AddStore("external", documentStore)
+        .ConfigureConventions("analytics", conventions => conventions.MaxNumberOfRequestsPerSession = 50));
+var system = ActorSystem.Create("my-system", setup);
+```
