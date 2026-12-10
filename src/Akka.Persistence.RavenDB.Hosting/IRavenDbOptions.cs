@@ -40,6 +40,19 @@ public interface IRavenDbOptions
     public TimeSpan? SaveChangesTimeout { get; set; }
 
     /// <summary>
+    /// Timeout for the health check request. The plugin reports Unhealthy if the database does not respond within this time.
+    /// </summary>
+    public TimeSpan? HealthCheckTimeout { get; set; }
+
+    /// <summary>
+    /// Name of a shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>, for example added with <c>WithRavenDbStore</c>) to use
+    /// instead of the plugin's own connection. When set, the connection and conventions options are not used; the shared store
+    /// must use <c>LoadBalanceBehavior.UseSessionContext</c>, keep optimistic concurrency disabled and keep the default collection
+    /// names, and the plugin never disposes it.
+    /// </summary>
+    public string? StoreName { get; set; }
+
+    /// <summary>
     /// Allow to configure Conventions for the RavenDB client.
     /// Conventions set here take precedence over other options in this class.
     /// </summary>
@@ -69,5 +82,11 @@ internal static class RavenDbOptions
 
         if (options.SaveChangesTimeout is not null)
             sb.AppendLine($"save-changes-timeout = {options.SaveChangesTimeout.ToHocon(allowInfinite: true, zeroIsInfinite: true)}");
+
+        if (options.HealthCheckTimeout is not null)
+            sb.AppendLine($"health-check-timeout = {options.HealthCheckTimeout.ToHocon(allowInfinite: true, zeroIsInfinite: true)}");
+
+        if (options.StoreName is not null)
+            sb.AppendLine($"store-name = {options.StoreName.ToHocon()}");
     }
 }

@@ -83,6 +83,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
                 HttpVersion = new Version(2, 0),
                 Name = "JournalTestDb",
                 SaveChangesTimeout = TimeSpan.FromSeconds(10),
+                HealthCheckTimeout = TimeSpan.FromSeconds(7),
+                StoreName = "shared",
             };
 
             var baseConfig = options.ToConfig();
@@ -98,6 +100,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
             Assert.Equal(options.HttpVersion.ToString(), config.GetString("http-version"));
             Assert.Equal(options.DisableTcpCompression.Value, config.GetBoolean("disable-tcp-compression"));
             Assert.Equal(options.SaveChangesTimeout.Value, config.GetTimeSpan("save-changes-timeout"));
+            Assert.Equal(options.HealthCheckTimeout.Value, config.GetTimeSpan("health-check-timeout"));
+            Assert.Equal(options.StoreName, config.GetString("store-name"));
         }
         
         const string Json = @"
@@ -112,6 +116,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
               ""CertificatePath"": ""C:\\Work\\Akka\\cert.pfx"",
               ""HttpVersion"" : ""1.1"",
               ""SaveChangesTimeout"": ""00:10:00"",
+              ""HealthCheckTimeout"": ""00:00:07"",
+              ""StoreName"": ""shared"",
               ""Serializer"": ""hyperion"",
               ""DisableTcpCompression"": false
             }
@@ -133,6 +139,8 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
             Assert.Equal(@"C:\Work\Akka\cert.pfx", options.CertificatePath);
             Assert.Equal(HttpVersion.Version11, options.HttpVersion);
             Assert.Equal(TimeSpan.FromMinutes(10), options.SaveChangesTimeout);
+            Assert.Equal(TimeSpan.FromSeconds(7), options.HealthCheckTimeout);
+            Assert.Equal("shared", options.StoreName);
             Assert.Equal("hyperion", options.Serializer);
             Assert.False(options.DisableTcpCompression);
         }

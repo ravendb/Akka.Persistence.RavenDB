@@ -4,7 +4,9 @@ using Akka.Persistence.Hosting;
 using Akka.Persistence.Journal;
 using Akka.Persistence.RavenDb.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Raven.Client.Http;
 using System.Security.Cryptography.X509Certificates;
 using Akka.Configuration;
@@ -209,6 +211,133 @@ namespace Akka.Persistence.RavenDb.Tests.Hosting
                 }).Build();
 
             await AssertTaggingEventAdapterIsApplied(host.Services.GetRequiredService<ActorSystem>());
+        }
+
+        [Fact]
+        public async Task RavenDbPersistenceRegistersHealthChecksFromJournalAndSnapshotBuilders()
+        {
+            using var host = new HostBuilder()
+                .ConfigureServices((context, services) =>
+                {
+                    services.AddAkka(_actorSystemName, (builder, provider) =>
+                    {
+                        builder.WithRavenDbPersistence(
+                            urls: ["http://localhost:8080"],
+                            databaseName: _databaseName,
+                            journalBuilder: journal => journal.WithHealthCheck(),
+                            autoInitialize: false,
+                            snapshotBuilder: snapshot => snapshot.WithHealthCheck());
+                    });
+                }).Build();
+
+            await AssertHealthChecksAreRegistered(host, "journal", "snapshot-store");
+        }
+
+        [Fact]
+        public async Task RavenDbPersistenceWithOptionsRegistersHealthCheckFromSnapshotBuilder()
+        {
+            using var host = new HostBuilder()
+                .ConfigureServices((context, services) =>
+                {
+                    services.AddAkka(_actorSystemName, (builder, provider) =>
+                    {
+                        builder.WithRavenDbPersistence(
+                            snapshotOptions: new RavenDbSnapshotOptions
+                            {
+                                Urls = ["http://localhost:8080"],
+                                Name = _databaseName,
+                                AutoInitialize = false
+                            },
+                            snapshotBuilder: snapshot => snapshot.WithHealthCheck());
+                    });
+                }).Build();
+
+            await AssertHealthChecksAreRegistered(host, "snapshot-store");
+        }
+
+        [Fact]
+        public async Task RavenDbPersistenceWithConfiguratorsRegistersHealthChecksFromJournalAndSnapshotBuilders()
+        {
+            using var host = new HostBuilder()
+                .ConfigureServices((context, services) =>
+                {
+                    services.AddAkka(_actorSystemName, (builder, provider) =>
+                    {
+                        builder.WithRavenDbPersistence(
+                            journal =>
+                            {
+                                journal.Urls = ["http://localhost:8080"];
+                                journal.Name = _databaseName;
+                                journal.AutoInitialize = false;
+                            },
+                            snapshot =>
+                            {
+                                snapshot.Urls = ["http://localhost:8080"];
+                                snapshot.Name = _databaseName;
+                                snapshot.AutoInitialize = false;
+                            },
+                            journalBuilder: journal => journal.WithHealthCheck(),
+                            snapshotBuilder: snapshot => snapshot.WithHealthCheck());
+                    });
+                }).Build();
+
+            await AssertHealthChecksAreRegistered(host, "journal", "snapshot-store");
+        }
+
+        [Fact]
+        public void RavenDbPersistenceWithSnapshotBuilderInJournalModeShouldThrow()
+        {
+            var error = Assert.Throws<Exception>(() => new AkkaConfigurationBuilder(new ServiceCollection(), _actorSystemName)
+                .WithRavenDbPersistence(
+                    urls: ["http://localhost:8080"],
+                    databaseName: _databaseName,
+                    mode: PersistenceMode.Journal,
+                    snapshotBuilder: snapshot => snapshot.WithHealthCheck()));
+
+            Assert.Contains("snapshotBuilder can only be set", error.Message);
+        }
+
+        [Fact]
+        public void RavenDbPersistenceKeepsTheSignaturesWithoutSnapshotBuilder()
+        {
+            // Assemblies compiled against earlier versions bind to these exact signatures
+            Type[][] signatures =
+            [
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(string), typeof(string), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(X509Certificate2), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(string[]), typeof(string), typeof(Action<Raven.Client.Documents.Conventions.DocumentConventions>),
+                    typeof(PersistenceMode), typeof(Action<AkkaPersistenceJournalBuilder>), typeof(bool), typeof(string), typeof(bool)],
+                [typeof(AkkaConfigurationBuilder), typeof(RavenDbJournalOptions), typeof(RavenDbSnapshotOptions), typeof(Action<AkkaPersistenceJournalBuilder>)],
+                [typeof(AkkaConfigurationBuilder), typeof(Action<RavenDbJournalOptions>), typeof(Action<RavenDbSnapshotOptions>), typeof(bool)]
+            ];
+
+            foreach (var signature in signatures)
+            {
+                var method = typeof(AkkaPersistenceRavenDbHostingExtensions).GetMethod(nameof(AkkaPersistenceRavenDbHostingExtensions.WithRavenDbPersistence), signature);
+                Assert.True(method is not null, $"Missing WithRavenDbPersistence({string.Join(", ", signature.Select(t => t.Name))})");
+            }
+        }
+
+        private static async Task AssertHealthChecksAreRegistered(IHost host, params string[] expectedTags)
+        {
+            var actorSystem = host.Services.GetRequiredService<ActorSystem>();
+            try
+            {
+                // Akka.Hosting copies its health checks into the ASP.NET health check registrations
+                var registrations = host.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations
+                    .Where(r => r.Tags.Contains("persistence"))
+                    .ToList();
+
+                Assert.Equal(expectedTags.Length, registrations.Count);
+                foreach (var tag in expectedTags)
+                    Assert.Single(registrations, r => r.Tags.Contains(tag));
+            }
+            finally
+            {
+                await actorSystem.Terminate();
+            }
         }
 
         private static async Task AssertTaggingEventAdapterIsApplied(ActorSystem actorSystem)

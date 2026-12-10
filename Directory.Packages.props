@@ -1,0 +1,33 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup Label="Library">
+    <PackageVersion Include="Akka" Version="1.5.75" />
+    <PackageVersion Include="Akka.Coordination" Version="1.5.75" />
+    <PackageVersion Include="Akka.Discovery" Version="1.5.75" />
+    <PackageVersion Include="Akka.Hosting" Version="1.5.75" />
+    <PackageVersion Include="Akka.Persistence.Hosting" Version="1.5.75" />
+    <PackageVersion Include="Akka.Persistence.Query" Version="1.5.75" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.15" />
+    <PackageVersion Include="Raven.CodeAnalysis" Version="1.0.11" />
+    <PackageVersion Include="RavenDB.Client" Version="7.2.9" />
+  </ItemGroup>
+
+  <ItemGroup Label="Tests">
+    <PackageVersion Include="Akka.Cluster" Version="1.5.75" />
+    <PackageVersion Include="Akka.Cluster.Tools" Version="1.5.75" />
+    <PackageVersion Include="Akka.Management" Version="1.5.73" />
+    <PackageVersion Include="Akka.Persistence.TCK.Xunit2" Version="1.5.75" />
+    <PackageVersion Include="Akka.Persistence.TestKit.Xunit2" Version="1.5.75" />
+    <PackageVersion Include="Akka.TestKit.Xunit2" Version="1.5.75" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="RavenDB.TestDriver" Version="7.2.9" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+</Project>
