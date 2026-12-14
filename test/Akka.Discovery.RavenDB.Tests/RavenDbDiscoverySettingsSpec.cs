@@ -61,13 +61,9 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal(["http://localhost:8080"], settings.Urls);
             Assert.Equal("AkkaDiscovery", settings.DatabaseName);
             Assert.Null(settings.CertificatePath);
-            Assert.Equal(TimeSpan.FromMinutes(2), settings.Ttl);
+            Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(30), settings.TtlHeartbeatInterval);
-            Assert.Equal(TimeSpan.Zero, settings.StaleTtlThreshold);
-            Assert.Equal(TimeSpan.FromSeconds(90), settings.EffectiveStaleTtlThreshold);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.OperationTimeout);
-            Assert.Equal(TimeSpan.FromMilliseconds(500), settings.RetryBackoff);
-            Assert.Equal(TimeSpan.FromSeconds(5), settings.MaximumRetryBackoff);
         }
 
         [Fact]
@@ -83,10 +79,7 @@ namespace Akka.Discovery.RavenDb.Tests
                 certificate-path = "C:\\certs\\client.pfx"
                 ttl = 60s
                 ttl-heartbeat-interval = 10s
-                stale-ttl-threshold = 25s
                 operation-timeout = 3s
-                retry-backoff = 100ms
-                max-retry-backoff = 1s
                 """);
 
             Assert.True(settings.ReadOnly);
@@ -98,10 +91,7 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("C:\\certs\\client.pfx", settings.CertificatePath);
             Assert.Equal(TimeSpan.FromSeconds(60), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.TtlHeartbeatInterval);
-            Assert.Equal(TimeSpan.FromSeconds(25), settings.EffectiveStaleTtlThreshold);
             Assert.Equal(TimeSpan.FromSeconds(3), settings.OperationTimeout);
-            Assert.Equal(TimeSpan.FromMilliseconds(100), settings.RetryBackoff);
-            Assert.Equal(TimeSpan.FromSeconds(1), settings.MaximumRetryBackoff);
         }
 
         [Fact]
@@ -118,15 +108,6 @@ namespace Akka.Discovery.RavenDb.Tests
             var settings = Create(Connection + "\npublic-hostname = \"own-host\"", "akka.remote.dot-netty.tcp.public-hostname = \"remote-host\"");
 
             Assert.Equal("own-host", settings.HostName);
-        }
-
-        [Fact]
-        public void Default_stale_threshold_should_not_exceed_the_ttl()
-        {
-            // 3 x 50s = 150s is more than the ttl, so the ttl is used
-            var settings = Create(Connection + "\nttl = 120s\nttl-heartbeat-interval = 50s");
-
-            Assert.Equal(TimeSpan.FromSeconds(120), settings.EffectiveStaleTtlThreshold);
         }
 
         [Fact]
@@ -153,10 +134,8 @@ namespace Akka.Discovery.RavenDb.Tests
         [InlineData(Connection + "\npublic-port = 65536", "public-port")]
         [InlineData(Connection + "\nttl = 0s", "ttl")]
         [InlineData(Connection + "\nttl-heartbeat-interval = 2m", "ttl-heartbeat-interval")]
-        [InlineData(Connection + "\nstale-ttl-threshold = 30s", "stale-ttl-threshold")]
+        [InlineData(Connection + "\nttl-heartbeat-interval = 90s", "ttl-heartbeat-interval")]
         [InlineData(Connection + "\noperation-timeout = 0s", "operation-timeout")]
-        [InlineData(Connection + "\nretry-backoff = 0s", "retry-backoff")]
-        [InlineData(Connection + "\nmax-retry-backoff = 100ms", "max-retry-backoff")]
         public void Invalid_settings_should_throw(string discovery, string key)
         {
             var exception = Assert.Throws<ConfigurationException>(() => Create(discovery));

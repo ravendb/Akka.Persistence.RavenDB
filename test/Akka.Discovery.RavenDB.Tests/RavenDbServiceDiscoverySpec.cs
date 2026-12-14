@@ -2,9 +2,12 @@ using System.Net;
 using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.Configuration;
+using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Akka.RavenDb.Common;
+using Raven.Client;
 using Raven.Client.Documents;
+using Raven.Client.ServerWide.Operations;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -52,6 +55,132 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             var resolved = await discovery.Lookup(new Lookup(service), ResolveTimeout);
             return resolved.Addresses.Select(a => a.Port ?? 0).OrderBy(p => p).ToList();
+        }
+
+        // A node with a short heartbeat, so the tests see several writes
+        private static string FastNodeSettings(IDocumentStore store, int port)
+            => NodeSettings(store, port) + """
+
+                ttl = 5s
+                ttl-heartbeat-interval = 200ms
+                operation-timeout = 2s
+                """;
+
+        // The @expires of the node's document, or null when the document does not exist
+        private static async Task<DateTime?> GetExpiresAtAsync(IDocumentStore store, int port)
+        {
+            using var session = store.OpenAsyncSession();
+            var member = await session.LoadAsync<DiscoveryMember>(DiscoveryMember.GetId("shop", "127.0.0.1", port));
+            if (member is null)
+                return null;
+
+            return DateTimeOffset.Parse((string)session.Advanced.GetMetadataFor(member)[Constants.Documents.Metadata.Expires]).UtcDateTime;
+        }
+
+        [Fact]
+        public async Task Heartbeat_should_move_the_expiration_forward()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("heartbeat-spec", FastNodeSettings(store, 1));
+            Discovery.Get(system).LoadServiceDiscovery("ravendb");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
+            var first = await GetExpiresAtAsync(store, 1);
+
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) > first, "the heartbeat writes the document again");
+        }
+
+        [Fact]
+        public async Task Heartbeat_should_write_a_deleted_document_again()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("heartbeat-deleted-spec", FastNodeSettings(store, 1));
+            Discovery.Get(system).LoadServiceDiscovery("ravendb");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
+
+            using (var session = store.OpenAsyncSession())
+            {
+                session.Delete(DiscoveryMember.GetId("shop", "127.0.0.1", 1));
+                await session.SaveChangesAsync();
+            }
+
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document again");
+        }
+
+        [Fact]
+        public async Task Heartbeat_should_keep_going_after_failed_writes()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("heartbeat-failure-spec", FastNodeSettings(store, 1));
+            Discovery.Get(system).LoadServiceDiscovery("ravendb");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
+
+            // Writes to a disabled database fail; a few heartbeats run meanwhile
+            await store.Maintenance.Server.SendAsync(new ToggleDatabasesStateOperation(store.Database, disable: true));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            var enabledAt = DateTime.UtcNow;
+            await store.Maintenance.Server.SendAsync(new ToggleDatabasesStateOperation(store.Database, disable: false));
+
+            // Each write sets @expires to its own time + ttl (5s), so this is a write made after the database came back
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) >= enabledAt + TimeSpan.FromSeconds(5),
+                "the heartbeat writes the document after the failures");
+        }
+
+        [Fact]
+        public async Task Read_only_node_should_find_the_others_without_registering_itself()
+        {
+            using var store = NewDatabase();
+            using var member = CreateSystem("member-node", NodeSettings(store, 1));
+            using var client = CreateSystem("read-only-node", NodeSettings(store, 2) + "\nread-only = true");
+            Discovery.Get(member).LoadServiceDiscovery("ravendb");
+            var discovery = Discovery.Get(client).Default;
+
+            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([1]), "the read-only node finds the member");
+
+            Assert.Null(await GetExpiresAtAsync(store, 2));
+        }
+
+        // Creates the discovery of the default section the way Akka.NET does, but on the given api
+        private static RavenDbServiceDiscovery CreateDiscovery(ActorSystem system, IRavenDbDiscoveryApi api)
+            => new((ExtendedActorSystem)system, system.Settings.Config.GetConfig(RavenDbDiscoverySettings.ConfigPath), api);
+
+        private static ControlledDiscoveryApi ControlledApi(IDocumentStore store, ActorSystem system)
+            => new(new RavenDbDiscoveryApi(store, RavenDbDiscoverySettings.Create(system.Settings.Config)));
+
+        [Fact]
+        public async Task Shutdown_should_delete_the_document_only_after_the_write_in_flight()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("write-in-flight-node", NodeSettings(store, 1));
+            var api = ControlledApi(store, system);
+            api.HoldNextPut();
+            CreateDiscovery(system, api);
+            await api.PutStarted.WaitAsync(WaitTimeout);
+
+            // The node leaves while its first write is in flight. The delete must wait for that write:
+            // sent before it, the write would bring the document back after the delete
+            var terminated = system.Terminate();
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            api.ReleasePut();
+            await terminated.WaitAsync(WaitTimeout);
+            await api.PutFinished.WaitAsync(WaitTimeout);
+
+            Assert.Null(await GetExpiresAtAsync(store, 1));
+        }
+
+        [Fact]
+        public async Task Lookup_should_return_no_targets_within_the_resolve_timeout_when_RavenDB_does_not_answer()
+        {
+            using var store = NewDatabase();
+            using var system = CreateSystem("hanging-lookup-node", NodeSettings(store, 1) + "\nread-only = true");
+            var api = ControlledApi(store, system);
+            api.HangLookups = true;
+            var discovery = CreateDiscovery(system, api);
+
+            // The call never answers and ignores its token: only the lookup's own limit ends the wait
+            var resolved = await discovery.Lookup(new Lookup("shop"), TimeSpan.FromMilliseconds(500)).WaitAsync(WaitTimeout);
+
+            Assert.Equal("shop", resolved.ServiceName);
+            Assert.Empty(resolved.Addresses);
         }
 
         [Fact]

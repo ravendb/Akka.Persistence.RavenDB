@@ -69,50 +69,19 @@ namespace Akka.Discovery.RavenDb
         public string? CertificatePath { get; }
 
         /// <summary>
-        /// How long the document of a node is kept after its last heartbeat.
+        /// How long a node is found after its last successful heartbeat (its document's <c>@expires</c> = write time + ttl).
         /// </summary>
         public TimeSpan Ttl { get; }
 
         /// <summary>
-        /// How often a node refreshes its document.
+        /// How often a node writes its document.
         /// </summary>
         public TimeSpan TtlHeartbeatInterval { get; }
 
         /// <summary>
-        /// The configured stale threshold; <see cref="TimeSpan.Zero"/> means the default (see <see cref="EffectiveStaleTtlThreshold"/>).
-        /// </summary>
-        public TimeSpan StaleTtlThreshold { get; }
-
-        /// <summary>
-        /// Timeout for a single RavenDB operation.
+        /// Timeout for a single RavenDB write.
         /// </summary>
         public TimeSpan OperationTimeout { get; }
-
-        /// <summary>
-        /// The value by which the delay before each registration retry grows.
-        /// </summary>
-        public TimeSpan RetryBackoff { get; }
-
-        /// <summary>
-        /// The maximum delay between retries.
-        /// </summary>
-        public TimeSpan MaximumRetryBackoff { get; }
-
-        /// <summary>
-        /// Lookups skip documents whose last heartbeat is older than this: <see cref="StaleTtlThreshold"/> when set,
-        /// otherwise min(3 x <see cref="TtlHeartbeatInterval"/>, <see cref="Ttl"/>).
-        /// </summary>
-        public TimeSpan EffectiveStaleTtlThreshold
-        {
-            get
-            {
-                if (StaleTtlThreshold != TimeSpan.Zero)
-                    return StaleTtlThreshold;
-
-                var threshold = new TimeSpan(TtlHeartbeatInterval.Ticks * 3);
-                return threshold < Ttl ? threshold : Ttl;
-            }
-        }
 
         private RavenDbDiscoverySettings(
             bool readOnly,
@@ -125,10 +94,7 @@ namespace Akka.Discovery.RavenDb
             string? certificatePath,
             TimeSpan ttl,
             TimeSpan ttlHeartbeatInterval,
-            TimeSpan staleTtlThreshold,
-            TimeSpan operationTimeout,
-            TimeSpan retryBackoff,
-            TimeSpan maximumRetryBackoff)
+            TimeSpan operationTimeout)
         {
             ReadOnly = readOnly;
             ServiceName = serviceName;
@@ -140,10 +106,7 @@ namespace Akka.Discovery.RavenDb
             CertificatePath = certificatePath;
             Ttl = ttl;
             TtlHeartbeatInterval = ttlHeartbeatInterval;
-            StaleTtlThreshold = staleTtlThreshold;
             OperationTimeout = operationTimeout;
-            RetryBackoff = retryBackoff;
-            MaximumRetryBackoff = maximumRetryBackoff;
         }
 
         /// <summary>
@@ -207,21 +170,9 @@ namespace Akka.Discovery.RavenDb
             if (heartbeatInterval <= TimeSpan.Zero || heartbeatInterval >= ttl)
                 throw Invalid("ttl-heartbeat-interval", "must be greater than zero and less than ttl");
 
-            var staleThreshold = config.GetTimeSpan("stale-ttl-threshold");
-            if (staleThreshold != TimeSpan.Zero && staleThreshold <= heartbeatInterval)
-                throw Invalid("stale-ttl-threshold", "must be 0 or greater than ttl-heartbeat-interval");
-
             var operationTimeout = config.GetTimeSpan("operation-timeout");
             if (operationTimeout <= TimeSpan.Zero)
                 throw Invalid("operation-timeout", "must be greater than zero");
-
-            var retryBackoff = config.GetTimeSpan("retry-backoff");
-            if (retryBackoff <= TimeSpan.Zero)
-                throw Invalid("retry-backoff", "must be greater than zero");
-
-            var maximumRetryBackoff = config.GetTimeSpan("max-retry-backoff");
-            if (maximumRetryBackoff < retryBackoff)
-                throw Invalid("max-retry-backoff", "must not be less than retry-backoff");
 
             return new RavenDbDiscoverySettings(
                 config.GetBoolean("read-only"),
@@ -234,10 +185,7 @@ namespace Akka.Discovery.RavenDb
                 string.IsNullOrWhiteSpace(certificatePath) ? null : certificatePath,
                 ttl,
                 heartbeatInterval,
-                staleThreshold,
-                operationTimeout,
-                retryBackoff,
-                maximumRetryBackoff);
+                operationTimeout);
         }
 
         private static ConfigurationException Invalid(string key, string reason)
@@ -247,7 +195,6 @@ namespace Akka.Discovery.RavenDb
         public override string ToString()
             => $"RavenDbDiscoverySettings(ReadOnly: {ReadOnly}, ServiceName: {ServiceName}, HostName: {HostName}, Port: {Port}, " +
                $"StoreName: {StoreName ?? "none"}, Urls: [{string.Join(", ", Urls)}], DatabaseName: {DatabaseName ?? "none"}, Ttl: {Ttl}, TtlHeartbeatInterval: {TtlHeartbeatInterval}, " +
-               $"EffectiveStaleTtlThreshold: {EffectiveStaleTtlThreshold}, OperationTimeout: {OperationTimeout}, " +
-               $"RetryBackoff: {RetryBackoff}, MaximumRetryBackoff: {MaximumRetryBackoff})";
+               $"OperationTimeout: {OperationTimeout})";
     }
 }
