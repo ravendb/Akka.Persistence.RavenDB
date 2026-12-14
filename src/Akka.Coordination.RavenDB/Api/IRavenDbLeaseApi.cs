@@ -1,27 +1,23 @@
 namespace Akka.Coordination.RavenDb.Api
 {
     /// <summary>
-    /// Reads and conditionally changes leases stored in RavenDB.
-    /// A lease is free when it doesn't exist; a write or delete is applied only if nobody changed the lease
-    /// since the caller read it (the stored index is still the expected one).
+    /// Conditionally changes leases stored in RavenDB.
+    /// A lease is free when it doesn't exist; a write or delete is applied only if the stored index is still the
+    /// expected one, and a rejected call returns the lease as it is now.
     /// </summary>
     internal interface IRavenDbLeaseApi
     {
         /// <summary>
-        /// Reads the lease, or returns <c>null</c> when it doesn't exist.
-        /// </summary>
-        Task<LeaseResource?> ReadAsync(string leaseName, CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Writes the lease with the given owner and the current time, only if its index is still <paramref name="expectedIndex"/>.
+        /// Writes the lease with the given owner, only if its index is still <paramref name="expectedIndex"/>.
         /// An expected index of 0 writes only if the lease doesn't exist.
+        /// RavenDB removes the lease after <paramref name="expires"/> (UTC), unless a later write moves it.
         /// </summary>
-        Task<LeaseWriteResult> WriteAsync(string leaseName, string owner, long expectedIndex, CancellationToken cancellationToken);
+        Task<LeaseWriteResult> WriteAsync(string leaseName, string owner, long expectedIndex, DateTime expires, CancellationToken cancellationToken);
 
         /// <summary>
         /// Deletes the lease only if its index is still <paramref name="expectedIndex"/>.
-        /// Returns <c>true</c> when the lease was deleted.
+        /// On failure the result holds the current lease, or no lease when it doesn't exist.
         /// </summary>
-        Task<bool> DeleteAsync(string leaseName, long expectedIndex, CancellationToken cancellationToken);
+        Task<LeaseWriteResult> DeleteAsync(string leaseName, long expectedIndex, CancellationToken cancellationToken);
     }
 }

@@ -9,10 +9,5 @@ namespace Akka.Coordination.RavenDb.Types
         /// The owner holding the lease.
         /// </summary>
         public string Owner { get; set; } = "";
-
-        /// <summary>
-        /// When the owner last acquired or refreshed the lease (UTC).
-        /// </summary>
-        public DateTimeOffset Time { get; set; }
     }
 }

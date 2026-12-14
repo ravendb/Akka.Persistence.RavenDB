@@ -1,5 +1,7 @@
+using System.Globalization;
 using Akka.Coordination.RavenDb.Api;
 using Akka.Coordination.RavenDb.Types;
+using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Client.Exceptions.Database;
@@ -11,29 +13,17 @@ namespace Akka.Coordination.RavenDb.Tests
         private const string LeaseName = "test-lease";
 
         [Fact]
-        public async Task Read_should_return_null_when_lease_does_not_exist()
+        public async Task Write_should_store_the_owner_with_the_returned_index()
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
+            var written = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
-            var lease = await api.ReadAsync(LeaseName, CancellationToken.None);
-
-            Assert.Null(lease);
-        }
-
-        [Fact]
-        public async Task Read_should_return_written_lease()
-        {
-            using var store = NewDatabase();
-            var api = new RavenDbLeaseApi(store);
-            var written = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
-
-            var lease = await api.ReadAsync(LeaseName, CancellationToken.None);
+            var lease = await ReadLeaseAsync(store, LeaseName);
 
             Assert.NotNull(lease);
             Assert.Equal("node-1", lease.Owner);
             Assert.Equal(written.Current!.Index, lease.Index);
-            Assert.Equal(written.Current.Time, lease.Time);
         }
 
         [Fact]
@@ -42,7 +32,7 @@ namespace Akka.Coordination.RavenDb.Tests
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
 
-            var result = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            var result = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
             Assert.True(result.Successful);
             Assert.NotNull(result.Current);
@@ -55,9 +45,9 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var first = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            var first = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
-            var second = await api.WriteAsync(LeaseName, "node-2", 0, CancellationToken.None);
+            var second = await api.WriteAsync(LeaseName, "node-2", 0, ExpiresLater(), CancellationToken.None);
 
             Assert.False(second.Successful);
             Assert.NotNull(second.Current);
@@ -70,9 +60,9 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var first = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            var first = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
-            var second = await api.WriteAsync(LeaseName, "node-2", first.Current!.Index, CancellationToken.None);
+            var second = await api.WriteAsync(LeaseName, "node-2", first.Current!.Index, ExpiresLater(), CancellationToken.None);
 
             Assert.True(second.Successful);
             Assert.NotNull(second.Current);
@@ -86,10 +76,10 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var first = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
-            var second = await api.WriteAsync(LeaseName, "node-2", first.Current!.Index, CancellationToken.None);
+            var first = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
+            var second = await api.WriteAsync(LeaseName, "node-2", first.Current!.Index, ExpiresLater(), CancellationToken.None);
 
-            var stale = await api.WriteAsync(LeaseName, "node-3", first.Current.Index, CancellationToken.None);
+            var stale = await api.WriteAsync(LeaseName, "node-3", first.Current.Index, ExpiresLater(), CancellationToken.None);
 
             Assert.False(stale.Successful);
             Assert.NotNull(stale.Current);
@@ -102,14 +92,14 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var first = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
-            Assert.True(await api.DeleteAsync(LeaseName, first.Current!.Index, CancellationToken.None));
+            var first = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
+            Assert.True((await api.DeleteAsync(LeaseName, first.Current!.Index, CancellationToken.None)).Successful);
 
-            var stale = await api.WriteAsync(LeaseName, "node-1", first.Current.Index, CancellationToken.None);
+            var stale = await api.WriteAsync(LeaseName, "node-1", first.Current.Index, ExpiresLater(), CancellationToken.None);
 
             Assert.False(stale.Successful);
             Assert.Null(stale.Current);
-            Assert.Null(await api.ReadAsync(LeaseName, CancellationToken.None));
+            Assert.Null(await ReadLeaseAsync(store, LeaseName));
         }
 
         [Fact]
@@ -119,7 +109,7 @@ namespace Akka.Coordination.RavenDb.Tests
             var api = new RavenDbLeaseApi(store);
             var owners = Enumerable.Range(1, 10).Select(i => $"node-{i}").ToArray();
 
-            var results = await Task.WhenAll(owners.Select(owner => api.WriteAsync(LeaseName, owner, 0, CancellationToken.None)));
+            var results = await Task.WhenAll(owners.Select(owner => api.WriteAsync(LeaseName, owner, 0, ExpiresLater(), CancellationToken.None)));
 
             var winner = Assert.Single(results, r => r.Successful);
             Assert.All(results.Where(r => r.Successful == false), r =>
@@ -129,22 +119,24 @@ namespace Akka.Coordination.RavenDb.Tests
                 Assert.Equal(winner.Current.Index, r.Current.Index);
             });
 
-            var lease = await api.ReadAsync(LeaseName, CancellationToken.None);
+            var lease = await ReadLeaseAsync(store, LeaseName);
             Assert.NotNull(lease);
             Assert.Equal(winner.Current!.Owner, lease.Owner);
         }
 
         [Fact]
-        public async Task Delete_with_wrong_index_should_keep_lease()
+        public async Task Delete_with_wrong_index_should_keep_lease_and_return_it()
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var written = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            var written = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
             var deleted = await api.DeleteAsync(LeaseName, written.Current!.Index - 1, CancellationToken.None);
 
-            Assert.False(deleted);
-            var lease = await api.ReadAsync(LeaseName, CancellationToken.None);
+            Assert.False(deleted.Successful);
+            Assert.Equal("node-1", deleted.Current?.Owner);
+            Assert.Equal(written.Current.Index, deleted.Current!.Index);
+            var lease = await ReadLeaseAsync(store, LeaseName);
             Assert.NotNull(lease);
             Assert.Equal("node-1", lease.Owner);
             Assert.Equal(written.Current.Index, lease.Index);
@@ -155,12 +147,25 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var written = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            var written = await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
             var deleted = await api.DeleteAsync(LeaseName, written.Current!.Index, CancellationToken.None);
 
-            Assert.True(deleted);
-            Assert.Null(await api.ReadAsync(LeaseName, CancellationToken.None));
+            Assert.True(deleted.Successful);
+            Assert.Null(deleted.Current);
+            Assert.Null(await ReadLeaseAsync(store, LeaseName));
+        }
+
+        [Fact]
+        public async Task Delete_of_a_missing_lease_should_fail_without_current_lease()
+        {
+            using var store = NewDatabase();
+            var api = new RavenDbLeaseApi(store);
+
+            var deleted = await api.DeleteAsync(LeaseName, 1, CancellationToken.None);
+
+            Assert.False(deleted.Successful);
+            Assert.Null(deleted.Current);
         }
 
         [Fact]
@@ -169,7 +174,7 @@ namespace Akka.Coordination.RavenDb.Tests
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
 
-            await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            await api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None);
 
             var stored = await store.Operations.SendAsync(new GetCompareExchangeValueOperation<LeaseBody>("akka/lease/" + LeaseName));
             Assert.NotNull(stored);
@@ -177,17 +182,38 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Write_should_set_time_to_now()
+        public async Task Write_should_set_the_expiration()
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            var before = DateTimeOffset.UtcNow;
+            var expires = DateTime.UtcNow.AddMinutes(2);
 
-            var result = await api.WriteAsync(LeaseName, "node-1", 0, CancellationToken.None);
+            await api.WriteAsync(LeaseName, "node-1", 0, expires, CancellationToken.None);
 
-            var after = DateTimeOffset.UtcNow;
-            Assert.NotNull(result.Current);
-            Assert.InRange(result.Current.Time, before, after);
+            Assert.Equal(expires, await ReadExpiresAsync(store));
+        }
+
+        [Fact]
+        public async Task Write_with_current_index_should_move_the_expiration()
+        {
+            using var store = NewDatabase();
+            var api = new RavenDbLeaseApi(store);
+            var first = await api.WriteAsync(LeaseName, "node-1", 0, DateTime.UtcNow.AddMinutes(2), CancellationToken.None);
+            var later = DateTime.UtcNow.AddMinutes(10);
+
+            await api.WriteAsync(LeaseName, "node-1", first.Current!.Index, later, CancellationToken.None);
+
+            Assert.Equal(later, await ReadExpiresAsync(store));
+        }
+
+        // The @expires metadata RavenDB stores with the lease
+        private static async Task<DateTime?> ReadExpiresAsync(IDocumentStore store)
+        {
+            var stored = await store.Operations.SendAsync(new GetCompareExchangeValueOperation<LeaseBody>("akka/lease/" + LeaseName));
+            Assert.NotNull(stored);
+            return stored.Metadata.TryGetValue(Constants.Documents.Metadata.Expires, out var expires)
+                ? DateTime.Parse(expires.ToString()!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                : null;
         }
 
         [Fact]
@@ -197,7 +223,7 @@ namespace Akka.Coordination.RavenDb.Tests
             using var missingDatabase = new DocumentStore { Urls = store.Urls, Database = $"missing-{Guid.NewGuid():N}" }.Initialize();
             var api = new RavenDbLeaseApi(missingDatabase);
 
-            var e = await Assert.ThrowsAsync<LeaseException>(() => api.ReadAsync(LeaseName, CancellationToken.None));
+            var e = await Assert.ThrowsAsync<LeaseException>(() => api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), CancellationToken.None));
 
             Assert.Contains(LeaseName, e.Message);
             Assert.IsType<DatabaseDoesNotExistException>(e.InnerException);
@@ -211,7 +237,7 @@ namespace Akka.Coordination.RavenDb.Tests
             using var cts = new CancellationTokenSource();
             cts.Cancel();
 
-            var e = await Assert.ThrowsAsync<LeaseTimeoutException>(() => api.WriteAsync(LeaseName, "node-1", 0, cts.Token));
+            var e = await Assert.ThrowsAsync<LeaseTimeoutException>(() => api.WriteAsync(LeaseName, "node-1", 0, ExpiresLater(), cts.Token));
 
             Assert.Contains(LeaseName, e.Message);
             Assert.IsAssignableFrom<OperationCanceledException>(e.InnerException);
