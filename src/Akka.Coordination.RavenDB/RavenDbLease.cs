@@ -1,9 +1,9 @@
+using System.Diagnostics;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
 using Akka.Event;
 using Akka.RavenDb.Common;
-using System.Diagnostics;
 using Raven.Client.Documents;
 
 namespace Akka.Coordination.RavenDb
@@ -68,8 +68,7 @@ namespace Akka.Coordination.RavenDb
         // Canceled when the actor system terminates: stops the heartbeat
         private readonly CancellationTokenSource _stopped = new();
 
-        // The monotonic clock for local deadlines: unlike DateTime.UtcNow, a change of the system clock doesn't move it.
-        // Only read after it starts, which is safe from any thread
+        // The monotonic clock for local deadlines: a change of the system clock doesn't move it. Safe to read from any thread
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
 
         /// <summary>
@@ -210,69 +209,54 @@ namespace Akka.Coordination.RavenDb
         // until the deadline passes. Ends when the lease is lost, released, or the actor system terminates
         private async Task HeartbeatAsync(Held held)
         {
-            // One "stop" signal for two reasons: Release was called, or the ActorSystem is shutting down
+            // Stopped by Release or by the actor system's termination
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(held.Heartbeat.Token, _stopped.Token);
 
-            // Remembers the last failure, so if we give up we can say why
+            // The cause reported if the lease is not refreshed in time
             Exception? lastError = null;
 
-            // Repeat until the lease ends
             while (true)
             {
                 try
                 {
-                    // Sleep heartbeat-interval, or less if the deadline is closer.
-                    // Every wait ends by the deadline: the owner never claims the lease after it
+                    // The wait never passes the deadline, so the owner never claims the lease after it
                     await Task.Delay(Min(_interval, TimeLeft(held)), stop.Token).ConfigureAwait(false);
 
-                    // How much time is left before we must give up
                     var left = TimeLeft(held);
-
-                    // No time left: we couldn't refresh in time
                     if (left == TimeSpan.Zero)
                     {
-                        // Give the lease up and tell Akka why (the last error, or "not refreshed in time")
                         LoseLease(held, lastError ?? new LeaseTimeoutException(
                             $"Lease [{Settings.LeaseName}] for [{Settings.OwnerName}] was not refreshed in time"));
                         return;
                     }
 
-                    // Write our lease again with our index: this moves @expires to heartbeat-timeout from now.
-                    // Wait at most lease-operation-timeout, and never past the deadline
                     var (result, sentAt) = await WriteOursAsync(held.Index, Min(_operationTimeout, left), stop.Token)
                         .ConfigureAwait(false);
 
-                    // RavenDB said no: the lease is not ours anymore
                     if (!result.Successful)
                     {
-                        // Another owner has it -> tell Akka null. The value is gone (removed by someone, or swept after
-                        // it expired) -> tell Akka a LeaseException
+                        // Akka expects null when another owner has the lease, and the cause otherwise
                         LoseLease(held, result.Current is null
                             ? new LeaseException($"Lease [{Settings.LeaseName}] for [{Settings.OwnerName}] no longer exists")
                             : null);
                         return;
                     }
 
-                    // RavenDB said yes: new index, and a new deadline (write time + heartbeat-timeout - margin)
                     var next = new Held(result.Current!.Index, sentAt + _ttl - _margin, held.Heartbeat);
 
-                    // Save the new state, but only if Release didn't clear it while we were writing
+                    // Fails when Release took the state during the write
                     if (Interlocked.CompareExchange(ref _held, next, held) != held)
                         return;
 
-                    // From now on, work with the new state
                     held = next;
-
-                    // We're healthy again: forget the old error
                     lastError = null;
                 }
                 catch (Exception e)
                 {
-                    // The stop signal (Release or shutdown): leave quietly
                     if (stop.IsCancellationRequested)
                         return;
 
-                    // A real error (RavenDB down, timeout): remember it, log it, try again next round
+                    // Retried at the next interval, until the deadline
                     lastError = e;
                     _log.Warning(e, "Failed to refresh lease [{0}] for [{1}], retrying for {2}",
                         Settings.LeaseName, Settings.OwnerName, TimeLeft(held));
@@ -292,7 +276,7 @@ namespace Akka.Coordination.RavenDb
 
         private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
-        // The lease is no longer ours: clear the state and tell the owner of the callback
+        // Clears the state and calls the lost callback, once per holding
         private void LoseLease(Held held, Exception? cause)
         {
             // Fails when Release took the lease meanwhile: then nobody needs to be told
@@ -304,7 +288,6 @@ namespace Akka.Coordination.RavenDb
 
             try
             {
-                // Akka passes null when another owner has the lease
                 Volatile.Read(ref _onLost)?.Invoke(cause!);
             }
             catch (Exception e)
@@ -393,10 +376,8 @@ namespace Akka.Coordination.RavenDb
                 return true;
             }
 
-            // Stop the heartbeat
             held.Heartbeat.Cancel();
 
-            // Delete the value with our index
             using var cts = new CancellationTokenSource(_operationTimeout);
             var result = await _api.DeleteAsync(Settings.LeaseName, held.Index, cts.Token).ConfigureAwait(false);
 
