@@ -1,4 +1,7 @@
+using Akka.Coordination.RavenDb.Api;
+using Akka.Coordination.RavenDb.Types;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Embedded;
 using Raven.TestDriver;
 
@@ -22,5 +25,16 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         protected IDocumentStore NewDatabase() => GetDocumentStore();
+
+        // An expiration far enough away that a lease written by a test never expires during it
+        protected static DateTime ExpiresLater() => DateTime.UtcNow.AddMinutes(5);
+
+        // The lease as RavenDB holds it now, or null when it doesn't exist
+        private protected static async Task<LeaseResource?> ReadLeaseAsync(IDocumentStore store, string leaseName)
+        {
+            var stored = await store.Operations.SendAsync(
+                new GetCompareExchangeValueOperation<LeaseBody>(RavenDbLeaseApi.KeyPrefix + leaseName));
+            return stored is null ? null : new LeaseResource(stored.Value.Owner, stored.Index);
+        }
     }
 }

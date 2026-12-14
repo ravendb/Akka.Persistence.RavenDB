@@ -36,7 +36,8 @@ namespace Akka.Coordination.RavenDb
         public string? CertificatePath { get; set; }
 
         /// <summary>
-        /// How long a lease may go without a heartbeat before another owner can take it.
+        /// Each write sets the lease to expire this long after it. When the owner stops without releasing the lease,
+        /// another owner can take it once RavenDB deletes the expired value.
         /// </summary>
         public TimeSpan? HeartbeatTimeout { get; set; }
 

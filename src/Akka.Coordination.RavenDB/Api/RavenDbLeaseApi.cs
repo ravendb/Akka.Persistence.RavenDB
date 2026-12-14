@@ -1,8 +1,10 @@
 using Akka.Coordination.RavenDb.Types;
+using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Client.Exceptions;
+using Raven.Client.Json;
 
 namespace Akka.Coordination.RavenDb.Api
 {
@@ -20,47 +22,40 @@ namespace Akka.Coordination.RavenDb.Api
             _store = store;
         }
 
-        public async Task<LeaseResource?> ReadAsync(string leaseName, CancellationToken cancellationToken)
+        public async Task<LeaseWriteResult> WriteAsync(string leaseName, string owner, long expectedIndex, DateTime expires, CancellationToken cancellationToken)
         {
-            var result = await SendAsync(
-                    new GetCompareExchangeValueOperation<LeaseBody>(KeyPrefix + leaseName),
-                    leaseName, "read", cancellationToken)
-                .ConfigureAwait(false);
+            var body = new LeaseBody { Owner = owner };
 
-            return result is null
-                ? null
-                : new LeaseResource(result.Value.Owner, result.Value.Time, result.Index);
-        }
-
-        public async Task<LeaseWriteResult> WriteAsync(string leaseName, string owner, long expectedIndex, CancellationToken cancellationToken)
-        {
-            var body = new LeaseBody
-            {
-                Owner = owner,
-                Time = DateTimeOffset.UtcNow
-            };
+            // Every write must set @expires: a write without metadata removes it, and the lease would never expire
+            var metadata = new MetadataAsDictionary { [Constants.Documents.Metadata.Expires] = expires.ToString("O") };
 
             var result = await SendAsync(
-                    new PutCompareExchangeValueOperation<LeaseBody>(KeyPrefix + leaseName, body, expectedIndex),
+                    new PutCompareExchangeValueOperation<LeaseBody>(KeyPrefix + leaseName, body, expectedIndex, metadata),
                     leaseName, "write", cancellationToken)
                 .ConfigureAwait(false);
 
             // On failure the result holds the current lease, or no value when the lease doesn't exist
             var current = result.Value is null
                 ? null
-                : new LeaseResource(result.Value.Owner, result.Value.Time, result.Index);
+                : new LeaseResource(result.Value.Owner, result.Index);
 
             return new LeaseWriteResult(result.Successful, current);
         }
 
-        public async Task<bool> DeleteAsync(string leaseName, long expectedIndex, CancellationToken cancellationToken)
+        public async Task<LeaseWriteResult> DeleteAsync(string leaseName, long expectedIndex, CancellationToken cancellationToken)
         {
             var result = await SendAsync(
                     new DeleteCompareExchangeValueOperation<LeaseBody>(KeyPrefix + leaseName, expectedIndex),
                     leaseName, "delete", cancellationToken)
                 .ConfigureAwait(false);
 
-            return result.Successful;
+            // On success the result holds the deleted value: after the call there is no lease.
+            // On failure it holds the current lease, or no value when the lease doesn't exist
+            var current = result.Successful || result.Value is null
+                ? null
+                : new LeaseResource(result.Value.Owner, result.Index);
+
+            return new LeaseWriteResult(result.Successful, current);
         }
 
         // Sends a RavenDB operation and translates its failures into the exceptions Akka expects from a lease

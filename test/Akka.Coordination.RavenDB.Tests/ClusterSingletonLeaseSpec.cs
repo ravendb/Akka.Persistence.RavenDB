@@ -70,7 +70,7 @@ namespace Akka.Coordination.RavenDb.Tests
         private static string OwnerOf(ActorSystem system) => Cluster.Cluster.Get(system).SelfAddress.HostPort();
 
         private static Task<LeaseResource?> ReadLeaseAsync(IDocumentStore store)
-            => new RavenDbLeaseApi(store).ReadAsync(SingletonLeaseName, CancellationToken.None);
+            => ReadLeaseAsync(store, SingletonLeaseName);
 
         [Fact]
         public async Task Singleton_should_start_after_taking_the_lease()
@@ -89,7 +89,7 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
             var api = new RavenDbLeaseApi(store);
-            Assert.True((await api.WriteAsync(SingletonLeaseName, OtherOwner, 0, CancellationToken.None)).Successful);
+            Assert.True((await api.WriteAsync(SingletonLeaseName, OtherOwner, 0, ExpiresLater(), CancellationToken.None)).Successful);
             using var system = CreateNode(store);
 
             var probe = await StartSingletonAsync(system);
@@ -100,7 +100,7 @@ namespace Akka.Coordination.RavenDb.Tests
             Assert.Equal(OtherOwner, lease?.Owner);
 
             // Once the other owner releases it, the next retry takes the lease and the singleton starts
-            Assert.True(await api.DeleteAsync(SingletonLeaseName, lease!.Index, CancellationToken.None));
+            Assert.True((await api.DeleteAsync(SingletonLeaseName, lease!.Index, CancellationToken.None)).Successful);
             probe.ExpectMsg(Started, StartTimeout);
             Assert.Equal(OwnerOf(system), (await ReadLeaseAsync(store))?.Owner);
         }
@@ -116,13 +116,13 @@ namespace Akka.Coordination.RavenDb.Tests
             // Another owner overwrites the lease: the next heartbeat is rejected, the lease is lost and the singleton stops
             var api = new RavenDbLeaseApi(store);
             var current = await ReadLeaseAsync(store);
-            Assert.True((await api.WriteAsync(SingletonLeaseName, OtherOwner, current!.Index, CancellationToken.None)).Successful);
+            Assert.True((await api.WriteAsync(SingletonLeaseName, OtherOwner, current!.Index, ExpiresLater(), CancellationToken.None)).Successful);
             probe.ExpectMsg(Stopped, TimeSpan.FromSeconds(15));
 
             // The manager keeps retrying; once the other owner releases the lease, the singleton starts again
             var taken = await ReadLeaseAsync(store);
             Assert.Equal(OtherOwner, taken?.Owner);
-            Assert.True(await api.DeleteAsync(SingletonLeaseName, taken!.Index, CancellationToken.None));
+            Assert.True((await api.DeleteAsync(SingletonLeaseName, taken!.Index, CancellationToken.None)).Successful);
             probe.ExpectMsg(Started, StartTimeout);
             Assert.Equal(OwnerOf(system), (await ReadLeaseAsync(store))?.Owner);
         }

@@ -204,17 +204,22 @@ When these health checks are used by a liveness probe, allow the application to 
 The `Akka.Coordination.RavenDB` package provides an Akka.NET lease backed by RavenDB, for features that support a lease,
 such as Cluster Singleton and Cluster Sharding.
 
-Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds the owner and the time of its last heartbeat.
-Writes are conditional on the value's index, so only one node can hold the lease. If the owner stops sending heartbeats,
-another node may take the lease once the last heartbeat is older than `heartbeat-timeout` minus two heartbeat intervals.
+Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds its owner. Writes are conditional on the
+value's index, so only one node can hold the lease. The owner refreshes the value every `heartbeat-interval`, and each write
+sets the value to expire `heartbeat-timeout` later. The owner considers the lease lost when it cannot refresh it for
+`heartbeat-timeout` minus two heartbeat intervals, which is before the value expires.
+
+When the owner releases the lease, the value is deleted and another node can take the lease at once. When the owner stops
+without releasing it, RavenDB deletes the value after it expires, so another node can take the lease after `heartbeat-timeout`
+plus up to the server's compare-exchange expiration interval (`Cluster.CompareExchangeExpiredDeleteFrequencyInSec`, 60 seconds by default).
 
 The lease connects through the [shared store](#shared-document-stores) named by `store-name`; otherwise through its own
 `urls` and `name`; otherwise through the default shared store.
 
 Requirements:
   * The database must exist; the lease does not create it.
-  * The clocks of the nodes must be synchronized.
-  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so the owner refreshes the lease before other nodes may take it.
+  * The clocks of the nodes and of the RavenDB servers must be synchronized.
+  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so the owner refreshes the lease before it considers the lease lost.
   * Lease names are compare-exchange keys: case-insensitive and limited to 512 bytes.
 
 With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:
