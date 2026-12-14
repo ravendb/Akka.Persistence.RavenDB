@@ -38,10 +38,7 @@ namespace Akka.Discovery.RavenDb.Tests
                 CertificatePath = @"C:\certs\client.pfx",
                 Ttl = TimeSpan.FromMinutes(5),
                 TtlHeartbeatInterval = TimeSpan.FromSeconds(20),
-                StaleTtlThreshold = TimeSpan.FromSeconds(70),
-                OperationTimeout = TimeSpan.FromSeconds(7),
-                RetryBackoff = TimeSpan.FromSeconds(1),
-                MaximumRetryBackoff = TimeSpan.FromSeconds(9)
+                OperationTimeout = TimeSpan.FromSeconds(7)
             }));
 
             Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.ravendb.class")));
@@ -56,10 +53,7 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal(@"C:\certs\client.pfx", settings.CertificatePath);
             Assert.Equal(TimeSpan.FromMinutes(5), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(20), settings.TtlHeartbeatInterval);
-            Assert.Equal(TimeSpan.FromSeconds(70), settings.StaleTtlThreshold);
             Assert.Equal(TimeSpan.FromSeconds(7), settings.OperationTimeout);
-            Assert.Equal(TimeSpan.FromSeconds(1), settings.RetryBackoff);
-            Assert.Equal(TimeSpan.FromSeconds(9), settings.MaximumRetryBackoff);
         }
 
         [Fact]
@@ -76,9 +70,8 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("default", settings.ServiceName);
             Assert.Equal(8558, settings.Port);
             Assert.Null(settings.CertificatePath);
-            Assert.Equal(TimeSpan.FromMinutes(2), settings.Ttl);
+            Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(30), settings.TtlHeartbeatInterval);
-            Assert.Equal(TimeSpan.FromSeconds(90), settings.EffectiveStaleTtlThreshold);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.OperationTimeout);
         }
 

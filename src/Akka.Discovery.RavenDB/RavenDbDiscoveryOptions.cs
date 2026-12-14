@@ -75,35 +75,19 @@ namespace Akka.Discovery.RavenDb
         public string? CertificatePath { get; set; }
 
         /// <summary>
-        /// How long the document of a node is kept after its last heartbeat.
+        /// How long a node is found after its last successful heartbeat.
         /// </summary>
         public TimeSpan? Ttl { get; set; }
 
         /// <summary>
-        /// How often a node refreshes its document. Must be less than <see cref="Ttl"/>.
+        /// How often a node writes its document. Must be less than <see cref="Ttl"/>.
         /// </summary>
         public TimeSpan? TtlHeartbeatInterval { get; set; }
 
         /// <summary>
-        /// Lookups skip documents whose last heartbeat is older than this. If zero,
-        /// min(3 x <see cref="TtlHeartbeatInterval"/>, <see cref="Ttl"/>) is used.
-        /// </summary>
-        public TimeSpan? StaleTtlThreshold { get; set; }
-
-        /// <summary>
-        /// Timeout for a single RavenDB operation.
+        /// Timeout for a single RavenDB write.
         /// </summary>
         public TimeSpan? OperationTimeout { get; set; }
-
-        /// <summary>
-        /// The value by which the delay before each registration retry grows.
-        /// </summary>
-        public TimeSpan? RetryBackoff { get; set; }
-
-        /// <summary>
-        /// The maximum delay between registration retries.
-        /// </summary>
-        public TimeSpan? MaximumRetryBackoff { get; set; }
 
         /// <inheritdoc/>
         public void Apply(AkkaConfigurationBuilder builder, Setup? setup = null)
@@ -142,17 +126,8 @@ namespace Akka.Discovery.RavenDb
             if (TtlHeartbeatInterval is not null)
                 sb.AppendLine($"ttl-heartbeat-interval = {TtlHeartbeatInterval.ToHocon()}");
 
-            if (StaleTtlThreshold is not null)
-                sb.AppendLine($"stale-ttl-threshold = {StaleTtlThreshold.ToHocon()}");
-
             if (OperationTimeout is not null)
                 sb.AppendLine($"operation-timeout = {OperationTimeout.ToHocon()}");
-
-            if (RetryBackoff is not null)
-                sb.AppendLine($"retry-backoff = {RetryBackoff.ToHocon()}");
-
-            if (MaximumRetryBackoff is not null)
-                sb.AppendLine($"max-retry-backoff = {MaximumRetryBackoff.ToHocon()}");
 
             sb.AppendLine("}");
 
