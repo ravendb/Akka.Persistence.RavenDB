@@ -74,7 +74,7 @@ namespace Akka.Discovery.RavenDb
         public TimeSpan Ttl { get; }
 
         /// <summary>
-        /// How often a node writes its document.
+        /// How often a node writes its document. At most half of <see cref="Ttl"/>.
         /// </summary>
         public TimeSpan TtlHeartbeatInterval { get; }
 
@@ -167,8 +167,8 @@ namespace Akka.Discovery.RavenDb
                 throw Invalid("ttl", "must be greater than zero");
 
             var heartbeatInterval = config.GetTimeSpan("ttl-heartbeat-interval");
-            if (heartbeatInterval <= TimeSpan.Zero || heartbeatInterval >= ttl)
-                throw Invalid("ttl-heartbeat-interval", "must be greater than zero and less than ttl");
+            if (heartbeatInterval <= TimeSpan.Zero || heartbeatInterval.Ticks > ttl.Ticks / 2)
+                throw Invalid("ttl-heartbeat-interval", "must be greater than zero and at most half of ttl");
 
             var operationTimeout = config.GetTimeSpan("operation-timeout");
             if (operationTimeout <= TimeSpan.Zero)

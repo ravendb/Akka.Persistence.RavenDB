@@ -21,7 +21,8 @@ namespace Akka.Discovery.RavenDb
     /// </summary>
     public sealed class RavenDbServiceDiscovery : ServiceDiscovery
     {
-        // How long the shutdown task waits for this node's document to be deleted
+        // How long the shutdown task waits for the heartbeat to end and this node's document to be deleted
+        // (less than the default timeout of the cluster-exiting phase, 10s)
         private static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(5);
 
         private readonly RavenDbDiscoverySettings _settings;
@@ -142,18 +143,21 @@ namespace Akka.Discovery.RavenDb
             }
         }
 
-        // The CoordinatedShutdown task: stops the heartbeat, waits for it, then deletes this node's document.
-        // A document that is not deleted (RavenDB unreachable) expires after the ttl, like the document of a crashed node
+        // The CoordinatedShutdown task: stops the heartbeat, waits for it, then deletes this node's document, all within
+        // RemoveTimeout. A document that is not deleted (RavenDB unreachable, or a write still running at the timeout)
+        // expires after the ttl, like the document of a crashed node
         private async Task<Done> RemoveAsync()
         {
             _stopped.Cancel();
 
-            // The heartbeat is the only writer: once it ended, no write is sent after the delete
-            await _heartbeat.ConfigureAwait(false);
-
             try
             {
                 using var timeout = new CancellationTokenSource(RemoveTimeout);
+
+                // The heartbeat is the only writer: once it ended, no write is sent after the delete.
+                // WaitAsync: a write that ignores its token (the client's first request to a server) must not hold up the shutdown
+                await _heartbeat.WaitAsync(timeout.Token).ConfigureAwait(false);
+
                 var removing = _api.DeleteAsync(timeout.Token);
                 ObserveFailure(removing);
                 await removing.WaitAsync(timeout.Token).ConfigureAwait(false);

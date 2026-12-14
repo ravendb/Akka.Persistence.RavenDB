@@ -7,7 +7,6 @@ using Akka.Discovery.RavenDb.Types;
 using Akka.RavenDb.Common;
 using Raven.Client;
 using Raven.Client.Documents;
-using Raven.Client.ServerWide.Operations;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -20,8 +19,9 @@ namespace Akka.Discovery.RavenDb.Tests
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
 
         // The discovery section plus the defaults (which hold the "class" setting)
-        private static ActorSystem CreateSystem(string name, string discovery, string method = "ravendb")
+        private static ActorSystem CreateSystem(string name, string discovery, string method = "ravendb", string extraConfig = "")
             => ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
+                {{extraConfig}}
                 akka.discovery {
                     method = {{method}}
                     {{method}} {
@@ -111,18 +111,13 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var system = CreateSystem("heartbeat-failure-spec", FastNodeSettings(store, 1));
-            Discovery.Get(system).LoadServiceDiscovery("ravendb");
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
+            var api = ControlledApi(store, system);
+            api.FailNextPuts(3);
+            CreateDiscovery(system, api);
 
-            // Writes to a disabled database fail; a few heartbeats run meanwhile
-            await store.Maintenance.Server.SendAsync(new ToggleDatabasesStateOperation(store.Database, disable: true));
-            await Task.Delay(TimeSpan.FromSeconds(1));
-            var enabledAt = DateTime.UtcNow;
-            await store.Maintenance.Server.SendAsync(new ToggleDatabasesStateOperation(store.Database, disable: false));
-
-            // Each write sets @expires to its own time + ttl (5s), so this is a write made after the database came back
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) >= enabledAt + TimeSpan.FromSeconds(5),
-                "the heartbeat writes the document after the failures");
+            // The first three writes fail, so the document can only come from a later heartbeat
+            await api.PutsFailed.WaitAsync(WaitTimeout);
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document after the failures");
         }
 
         [Fact]
@@ -165,6 +160,22 @@ namespace Akka.Discovery.RavenDb.Tests
             await api.PutFinished.WaitAsync(WaitTimeout);
 
             Assert.Null(await GetExpiresAtAsync(store, 1));
+        }
+
+        [Fact]
+        public async Task Shutdown_should_not_wait_for_a_write_that_never_ends()
+        {
+            using var store = NewDatabase();
+
+            // A long phase timeout, so only the discovery's own limit can end its shutdown task in time
+            using var system = CreateSystem("hanging-write-node", NodeSettings(store, 1),
+                extraConfig: "akka.coordinated-shutdown.phases.cluster-exiting.timeout = 60s");
+            var api = ControlledApi(store, system);
+            api.HangPuts = true;
+            CreateDiscovery(system, api);
+            await api.PutStarted.WaitAsync(WaitTimeout);
+
+            await system.Terminate().WaitAsync(WaitTimeout);
         }
 
         [Fact]
