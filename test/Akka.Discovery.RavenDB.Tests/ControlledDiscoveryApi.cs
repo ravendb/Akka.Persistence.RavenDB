@@ -4,7 +4,7 @@ using Akka.Discovery.RavenDb.Types;
 namespace Akka.Discovery.RavenDb.Tests
 {
     /// <summary>
-    /// Wraps the real API, so a test can hold a write or hang lookups at an exact moment.
+    /// Wraps the real API, so a test can hold, hang or fail writes and hang lookups at an exact moment.
     /// </summary>
     internal sealed class ControlledDiscoveryApi : IRavenDbDiscoveryApi
     {
@@ -12,20 +12,37 @@ namespace Akka.Discovery.RavenDb.Tests
         private readonly TaskCompletionSource _putStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _putReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _putFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _putsFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _holdNextPut;
+        private int _putsToFail;
+        private volatile bool _hangPuts;
         private volatile bool _hangLookups;
 
         public ControlledDiscoveryApi(IRavenDbDiscoveryApi inner) => _inner = inner;
 
         /// <summary>
-        /// Completes when the held write has started.
+        /// Completes when a held or hanging write has started.
         /// </summary>
         public Task PutStarted => _putStarted.Task;
 
         /// <summary>
-        /// Completes when the held write, once released, has been written.
+        /// Completes when the held write, once released, has been written; fails when that write fails.
         /// </summary>
         public Task PutFinished => _putFinished.Task;
+
+        /// <summary>
+        /// Completes when the writes given to <see cref="FailNextPuts"/> have all failed.
+        /// </summary>
+        public Task PutsFailed => _putsFailed.Task;
+
+        /// <summary>
+        /// When true, writes never answer and ignore their token, like a request to a server that does not respond.
+        /// </summary>
+        public bool HangPuts
+        {
+            get => _hangPuts;
+            set => _hangPuts = value;
+        }
 
         /// <summary>
         /// When true, lookups never answer and ignore their token, like a request to a server that does not respond.
@@ -44,8 +61,27 @@ namespace Akka.Discovery.RavenDb.Tests
 
         public void ReleasePut() => _putReleased.TrySetResult();
 
+        /// <summary>
+        /// Makes the next <paramref name="count"/> writes fail without reaching RavenDB.
+        /// </summary>
+        public void FailNextPuts(int count) => Interlocked.Exchange(ref _putsToFail, count);
+
         public async Task PutAsync(CancellationToken token)
         {
+            if (HangPuts)
+            {
+                _putStarted.TrySetResult();
+                await new TaskCompletionSource().Task;
+            }
+
+            if (Volatile.Read(ref _putsToFail) > 0)
+            {
+                if (Interlocked.Decrement(ref _putsToFail) == 0)
+                    _putsFailed.TrySetResult();
+
+                throw new InvalidOperationException("Write failed by the test");
+            }
+
             if (Interlocked.Exchange(ref _holdNextPut, 0) == 0)
             {
                 await _inner.PutAsync(token);
@@ -57,10 +93,12 @@ namespace Akka.Discovery.RavenDb.Tests
             try
             {
                 await _inner.PutAsync(CancellationToken.None);
-            }
-            finally
-            {
                 _putFinished.TrySetResult();
+            }
+            catch (Exception e)
+            {
+                _putFinished.TrySetException(e);
+                throw;
             }
         }
 

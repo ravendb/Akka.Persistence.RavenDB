@@ -296,7 +296,7 @@ akka.discovery.ravendb {
     #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
     #read-only = false                        # true: look up other nodes without registering this node
     #ttl = 90s                                # how long a node is found after its last successful write
-    #ttl-heartbeat-interval = 30s             # must be less than ttl
+    #ttl-heartbeat-interval = 30s             # at most half of ttl
     #operation-timeout = 10s                  # timeout of a single write
 }
 

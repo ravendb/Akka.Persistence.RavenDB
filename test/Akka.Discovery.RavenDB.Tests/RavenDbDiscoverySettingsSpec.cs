@@ -135,6 +135,7 @@ namespace Akka.Discovery.RavenDb.Tests
         [InlineData(Connection + "\nttl = 0s", "ttl")]
         [InlineData(Connection + "\nttl-heartbeat-interval = 2m", "ttl-heartbeat-interval")]
         [InlineData(Connection + "\nttl-heartbeat-interval = 90s", "ttl-heartbeat-interval")]
+        [InlineData(Connection + "\nttl-heartbeat-interval = 46s", "ttl-heartbeat-interval")]
         [InlineData(Connection + "\noperation-timeout = 0s", "operation-timeout")]
         public void Invalid_settings_should_throw(string discovery, string key)
         {

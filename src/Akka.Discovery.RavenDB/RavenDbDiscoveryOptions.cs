@@ -80,7 +80,7 @@ namespace Akka.Discovery.RavenDb
         public TimeSpan? Ttl { get; set; }
 
         /// <summary>
-        /// How often a node writes its document. Must be less than <see cref="Ttl"/>.
+        /// How often a node writes its document. At most half of <see cref="Ttl"/>.
         /// </summary>
         public TimeSpan? TtlHeartbeatInterval { get; set; }
 
