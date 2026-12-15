@@ -99,7 +99,7 @@ namespace Akka.Coordination.RavenDb
             if (_index == 0)
                 return;
 
-            if (Now >= _validUntil)
+            if (Now >= _validUntil) // TODO remove this as well?
             {
                 Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
                 return;
@@ -188,6 +188,7 @@ namespace Akka.Coordination.RavenDb
         {
             var left = _validUntil - Now;
             var delay = left < TimeSpan.Zero ? TimeSpan.Zero : left < _interval ? left : _interval;
+            // TODO why not use StartPeriodicTimer with ttl / 3? 
             Timers.StartSingleTimer(HeartbeatKey, LeaseMessages.Heartbeat.Instance, delay);
         }
 
