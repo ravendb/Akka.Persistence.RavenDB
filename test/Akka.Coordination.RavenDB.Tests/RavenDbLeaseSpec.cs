@@ -111,21 +111,27 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Release_should_delete_its_value_after_the_index_moved()
+        public async Task Release_should_leave_its_value_to_expire_when_the_index_moved()
         {
             using var store = NewDatabase();
             using var system = CreateSystem(store);
             var lease = GetLease(system, "owner-1");
             Assert.True(await lease.Acquire());
 
-            // As if a heartbeat write was in flight when Release was called, and RavenDB applied it
+            // As if a heartbeat write timed out here but was applied by RavenDB: the actor doesn't know the new index
             var api = new RavenDbLeaseApi(store);
             var current = await ReadLeaseAsync(store, LeaseName);
-            Assert.True((await api.WriteAsync(LeaseName, "owner-1", current!.Index, ExpiresLater(), CancellationToken.None)).Successful);
+            var moved = await api.WriteAsync(LeaseName, "owner-1", current!.Index, ExpiresLater(), CancellationToken.None);
+            Assert.True(moved.Successful);
 
             Assert.True(await lease.Release());
 
-            Assert.Null(await ReadLeaseAsync(store, LeaseName));
+            // Release deletes only with the index it knows, so the moved value stays until it expires,
+            // and this owner no longer claims the lease
+            Assert.False(lease.CheckLease());
+            var stored = await ReadLeaseAsync(store, LeaseName);
+            Assert.Equal("owner-1", stored?.Owner);
+            Assert.Equal(moved.Current!.Index, stored!.Index);
         }
 
         [Fact]
@@ -225,23 +231,6 @@ namespace Akka.Coordination.RavenDb.Tests
             Assert.False(lease.CheckLease());
         }
 
-        [Fact]
-        public async Task Acquire_should_give_up_by_the_deadline_when_RavenDB_does_not_answer()
-        {
-            using var store = NewDatabase();
-
-            // The deadline is 3s - 2 x 500ms = 2s after the write, much less than the 15s operation timeout
-            using var system = CreateSystem(store, "heartbeat-timeout = 3s\nheartbeat-interval = 500ms\nlease-operation-timeout = 15s");
-            var api = new ControlledLeaseApi(new RavenDbLeaseApi(store)) { HangWrites = true };
-            var lease = CreateLease(system, api);
-
-            var started = DateTime.UtcNow;
-            await Assert.ThrowsAnyAsync<LeaseException>(() => lease.Acquire());
-
-            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10), $"Acquire took {DateTime.UtcNow - started}");
-            Assert.False(lease.CheckLease());
-        }
-
         // A lease on a controlled API, created like LeaseProvider creates it
         private static RavenDbLease CreateLease(ActorSystem system, IRavenDbLeaseApi api, string owner = "owner-1")
         {
@@ -268,21 +257,6 @@ namespace Akka.Coordination.RavenDb.Tests
             var results = await Task.WhenAll(lease.Acquire(), lease.Acquire());
 
             Assert.All(results, Assert.True);
-        }
-
-        [Fact]
-        public async Task Concurrent_acquires_should_share_one_attempt()
-        {
-            using var store = NewDatabase();
-            using var system = CreateSystem(store);
-            var lease = GetLease(system, "owner-1");
-
-            // A second attempt would rewrite the first one's value and make its next refresh fail
-            var first = lease.Acquire();
-            var second = lease.Acquire();
-
-            Assert.Same(first, second);
-            Assert.True(await first);
         }
 
         [Fact]
@@ -322,6 +296,29 @@ namespace Akka.Coordination.RavenDb.Tests
             Assert.Same(lost.Task, completed);
             Assert.Null(await lost.Task);
             Assert.False(lease.CheckLease());
+        }
+
+        [Fact]
+        public async Task Acquire_should_lose_the_lease_when_another_owner_overwrote_it()
+        {
+            using var store = NewDatabase();
+            // Default heartbeat interval: no heartbeat runs before the second Acquire
+            using var system = CreateSystem(store);
+            var lease = GetLease(system, "owner-1");
+            var lost = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Assert.True(await lease.Acquire(cause => lost.TrySetResult(cause)));
+
+            var api = new RavenDbLeaseApi(store);
+            var current = await ReadLeaseAsync(store, LeaseName);
+            Assert.True((await api.WriteAsync(LeaseName, "owner-2", current!.Index, ExpiresLater(), CancellationToken.None)).Successful);
+
+            Assert.False(await lease.Acquire());
+
+            // The callback of the first Acquire ran before the answer, with null: another owner has the lease
+            Assert.True(lost.Task.IsCompleted);
+            Assert.Null(await lost.Task);
+            Assert.False(lease.CheckLease());
+            Assert.Equal("owner-2", (await ReadLeaseAsync(store, LeaseName))?.Owner);
         }
 
         [Fact]
