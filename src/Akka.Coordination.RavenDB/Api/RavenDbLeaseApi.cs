@@ -26,7 +26,8 @@ namespace Akka.Coordination.RavenDb.Api
         {
             var body = new LeaseBody { Owner = owner };
 
-            // Every write must set @expires: a write without metadata removes it, and the lease would never expire
+            // Every write must set @expires: a write without metadata removes it, and the lease would never expire.
+            // expires is UTC (callers pass DateTime.UtcNow + ttl), so RavenDB gets an ISO 8601 UTC time, e.g. 2026-12-15T10:02:00.0000000Z
             var metadata = new MetadataAsDictionary { [Constants.Documents.Metadata.Expires] = expires.ToString("O") };
 
             var result = await SendAsync(
