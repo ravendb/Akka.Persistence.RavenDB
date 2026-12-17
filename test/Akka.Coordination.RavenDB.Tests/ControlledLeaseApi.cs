@@ -3,7 +3,7 @@ using Akka.Coordination.RavenDb.Api;
 namespace Akka.Coordination.RavenDb.Tests
 {
     /// <summary>
-    /// Passes the calls to a real API, but lets a test hold deletes, fail deletes or hang writes,
+    /// Passes the calls to a real API, but lets a test hold deletes, fail deletes, fail writes or hang writes,
     /// to create timings that a real server doesn't produce on demand.
     /// </summary>
     internal sealed class ControlledLeaseApi : IRavenDbLeaseApi
@@ -33,6 +33,11 @@ namespace Akka.Coordination.RavenDb.Tests
         public bool HangWrites { get; set; }
 
         /// <summary>
+        /// Writes fail at once with this exception.
+        /// </summary>
+        public Exception? WriteError { get; set; }
+
+        /// <summary>
         /// Completes when the first delete starts.
         /// </summary>
         public Task DeleteStarted => _deleteStarted.Task;
@@ -42,6 +47,9 @@ namespace Akka.Coordination.RavenDb.Tests
         public async Task<LeaseWriteResult> WriteAsync(string leaseName, string owner, long expectedIndex, DateTime expires,
             CancellationToken cancellationToken)
         {
+            if (WriteError is not null)
+                throw WriteError;
+
             if (HangWrites)
                 await Task.Delay(Timeout.Infinite, cancellationToken);
 

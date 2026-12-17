@@ -14,7 +14,6 @@ namespace Akka.Coordination.RavenDb
     internal sealed class LeaseActor : ReceiveActor, IWithTimers
     {
         private const string HeartbeatKey = "heartbeat";
-        private const string ExpireKey = "expire";
 
         private readonly RavenDbLease _lease;
         private readonly IRavenDbLeaseApi _api;
@@ -52,7 +51,6 @@ namespace Akka.Coordination.RavenDb
 
             ReceiveAsync<LeaseMessages.Acquire>(OnAcquireAsync);
             ReceiveAsync<LeaseMessages.Heartbeat>(_ => OnHeartbeatAsync());
-            Receive<LeaseMessages.Expire>(_ => OnExpire());
             ReceiveAsync<LeaseMessages.Release>(_ => OnReleaseAsync());
         }
 
@@ -68,7 +66,7 @@ namespace Akka.Coordination.RavenDb
                 // Not held: index 0, RavenDB accepts the write only when the lease doesn't exist.
                 // Held: our index, so RavenDB also confirms that no other owner took the lease meanwhile
                 var expires = DateTime.UtcNow + _ttl;
-                var result = await WriteOursAsync(expires);
+                var result = await WriteOursAsync(expires, _operationTimeout);
                 if (!result.Successful)
                 {
                     // Held until now: the lease is lost, reported like the heartbeat does
@@ -80,6 +78,7 @@ namespace Akka.Coordination.RavenDb
                 }
 
                 Hold(result.Current!.Index, expires);
+                Timers.StartPeriodicTimer(HeartbeatKey, LeaseMessages.Heartbeat.Instance, _interval);
 
                 // Set after the answer is decided: the heartbeat that may call it runs only after this message
                 _onLost = message.OnLost;
@@ -97,27 +96,31 @@ namespace Akka.Coordination.RavenDb
             if (_index == 0)
                 return;
 
-            try
+            // RavenDB may be unreachable, so it can't tell us that the value expired: the deadline is checked here, and
+            // the write never waits past it
+            var timeLeft = _validUntil - DateTime.UtcNow;
+            if (timeLeft > TimeSpan.Zero)
             {
-                var expires = DateTime.UtcNow + _ttl;
-                var result = await WriteOursAsync(expires);
-                if (result.Successful)
-                    Hold(result.Current!.Index, expires);
-                else // Akka expects null when another owner has the lease, and the cause otherwise
-                    Lose(result.Current is null ? new LeaseException($"Lease [{LeaseName}] for [{OwnerName}] no longer exists") : null);
-            }
-            catch (Exception e)
-            {
-                // Retried at the next tick; the expire timer ends the lease at the deadline
-                _log.Warning(e, "Failed to refresh lease [{0}] for [{1}], retrying", LeaseName, OwnerName);
-            }
-        }
+                try
+                {
+                    var expires = DateTime.UtcNow + _ttl;
+                    var result = await WriteOursAsync(expires, timeLeft < _operationTimeout ? timeLeft : _operationTimeout);
+                    if (result.Successful)
+                        Hold(result.Current!.Index, expires);
+                    else // Akka expects null when another owner has the lease, and the cause otherwise
+                        Lose(result.Current is null ? new LeaseException($"Lease [{LeaseName}] for [{OwnerName}] no longer exists") : null);
 
-        // The deadline passed without a successful write. RavenDB may be unreachable, so it can't tell us the lease is
-        // gone: the value expires there, and another owner may take it
-        private void OnExpire()
-        {
-            if (_index != 0)
+                    return;
+                }
+                catch (Exception e)
+                {
+                    _log.Warning(e, "Failed to refresh lease [{0}] for [{1}]", LeaseName, OwnerName);
+                }
+            }
+
+            // The next tick comes at most one interval from now: when that is past the deadline, the lease ends now,
+            // a little early rather than after another owner may have taken it
+            if (_validUntil - DateTime.UtcNow < _interval)
                 Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
         }
 
@@ -155,9 +158,9 @@ namespace Akka.Coordination.RavenDb
         // Writes our lease with the expected index. When it is rejected because the value is ours with another index,
         // writes again with that index: an earlier write may have timed out here and still been applied, or this node
         // restarted before its old value expired
-        private async Task<LeaseWriteResult> WriteOursAsync(DateTime expires)
+        private async Task<LeaseWriteResult> WriteOursAsync(DateTime expires, TimeSpan timeout)
         {
-            using var cts = new CancellationTokenSource(_operationTimeout);
+            using var cts = new CancellationTokenSource(timeout);
 
             var result = await _api.WriteAsync(LeaseName, OwnerName, _index, expires, cts.Token)
                 .ConfigureAwait(false);
@@ -178,14 +181,6 @@ namespace Akka.Coordination.RavenDb
             _index = index;
             _validUntil = expires;
             _lease.SetValidUntil(_validUntil);
-
-            // Two timers, one job each: the heartbeat refreshes the value, the expire timer ends the lease at the
-            // deadline. Each successful write moves the expire timer (same key, so it replaces the previous one).
-            // A system clock change can put the deadline in the past: then it fires at once
-            var timeLeft = _validUntil - DateTime.UtcNow;
-            Timers.StartSingleTimer(ExpireKey, LeaseMessages.Expire.Instance, timeLeft > TimeSpan.Zero ? timeLeft : TimeSpan.Zero);
-            if (!Timers.IsTimerActive(HeartbeatKey))
-                Timers.StartPeriodicTimer(HeartbeatKey, LeaseMessages.Heartbeat.Instance, _interval);
         }
 
         private void Clear()
