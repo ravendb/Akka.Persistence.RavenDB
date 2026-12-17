@@ -193,7 +193,8 @@ A health check reports one of the following statuses:
     or the request did not complete within `health-check-timeout`. The exception is included in the result.
   * `Unhealthy`: the plugin is still initializing. When `auto-initialize` is enabled, initialization includes creating the database.
 
-The `health-check-timeout` setting (default: `5s`) defines how long a health check waits for the database to respond.  
+The `health-check-timeout` setting (default: `5s`) defines how long a health check waits for the database to respond.
+The first check on a new connection may take longer, because the client first retrieves the cluster topology with its own timeout.  
 When using _Akka.Hosting_, configure it through the `HealthCheckTimeout` property of `RavenDbJournalOptions` and `RavenDbSnapshotOptions`.
 
 Note:  

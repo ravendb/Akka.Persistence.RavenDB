@@ -41,6 +41,7 @@ public interface IRavenDbOptions
 
     /// <summary>
     /// Timeout for the health check request. The plugin reports Unhealthy if the database does not respond within this time.
+    /// The first check on a new connection may take longer: the client first retrieves the cluster topology with its own timeout.
     /// </summary>
     public TimeSpan? HealthCheckTimeout { get; set; }
 
