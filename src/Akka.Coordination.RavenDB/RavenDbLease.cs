@@ -44,7 +44,8 @@ namespace Akka.Coordination.RavenDb
         {
             var timeouts = settings.TimeoutSettings;
 
-            // The owner gives up 2 x heartbeat-interval before the value expires, so it needs a few refreshes before that
+            // The owner considers the lease lost at heartbeat-timeout after its last successful write, so at least two
+            // more writes are tried before that: a single failed write never loses the lease
             if (timeouts.HeartbeatInterval.Ticks * 3 >= timeouts.HeartbeatTimeout.Ticks)
                 throw new ConfigurationException(
                     $"RavenDB lease setting 'heartbeat-interval' ({timeouts.HeartbeatInterval}) must be less than a third of " +

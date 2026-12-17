@@ -207,7 +207,7 @@ such as Cluster Singleton and Cluster Sharding.
 Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds its owner. Writes are conditional on the
 value's index, so only one node can hold the lease. The owner refreshes the value every `heartbeat-interval`, and each write
 sets the value to expire `heartbeat-timeout` later. The owner considers the lease lost when it cannot refresh it for
-`heartbeat-timeout` minus two heartbeat intervals, which is before the value expires.
+`heartbeat-timeout`, which is when the value expires.
 
 When the owner releases the lease, the value is deleted and another node can take the lease at once. When the owner stops
 without releasing it, RavenDB deletes the value after it expires, so another node can take the lease after `heartbeat-timeout`
@@ -219,7 +219,7 @@ The lease connects through the [shared store](#shared-document-stores) named by 
 Requirements:
   * The database must exist; the lease does not create it.
   * The clocks of the nodes and of the RavenDB servers must be synchronized.
-  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so the owner refreshes the lease before it considers the lease lost.
+  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so at least two more writes are tried before the owner considers the lease lost, and a single failed write never loses it.
   * Lease names are compare-exchange keys: case-insensitive and limited to 512 bytes.
 
 With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:

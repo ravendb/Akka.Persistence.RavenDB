@@ -33,7 +33,7 @@ namespace Akka.Coordination.RavenDb
         // The index of our value; 0 when not held
         private long _index;
 
-        // Last successful write + heartbeat-timeout - margin, on RavenDbLease.Clock
+        // Last successful write + heartbeat-timeout, on RavenDbLease.Clock
         private TimeSpan _validUntil;
 
         private Action<Exception>? _onLost;
