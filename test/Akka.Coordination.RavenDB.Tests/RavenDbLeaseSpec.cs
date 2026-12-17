@@ -391,7 +391,7 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             using var store = NewDatabase();
 
-            // The holder gives up 2 x interval before the value expires: 3s - 1s after its last refresh
+            // The holder gives up at most one interval before the value expires, 3s after its last refresh
             using var system = CreateSystem(store, "heartbeat-timeout = 3s\nheartbeat-interval = 500ms");
             var lease = GetLease(system, "owner-1");
             var lost = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -403,6 +403,54 @@ namespace Akka.Coordination.RavenDb.Tests
             var completed = await Task.WhenAny(lost.Task, Task.Delay(TimeSpan.FromSeconds(10)));
             Assert.Same(lost.Task, completed);
             Assert.NotNull(await lost.Task);
+            Assert.False(lease.CheckLease());
+        }
+
+        [Fact]
+        public async Task Lease_should_be_lost_before_it_expires_when_the_next_heartbeat_would_be_too_late()
+        {
+            using var store = NewDatabase();
+
+            // Heartbeats at about 0.9s, 1.8s and 2.7s; the value expires at 3s. After the failure at 2.7s the next
+            // heartbeat (3.6s) would be too late, so the lease ends then, before the value expires
+            using var system = CreateSystem(store, "heartbeat-timeout = 3s\nheartbeat-interval = 900ms");
+            var api = new ControlledLeaseApi(new RavenDbLeaseApi(store));
+            var lease = CreateLease(system, api);
+            var lost = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The value expires 3s after the write, so no earlier than 3s after this
+            var acquiredBefore = DateTime.UtcNow;
+            Assert.True(await lease.Acquire(cause => lost.TrySetResult(cause)));
+            api.WriteError = new InvalidOperationException("RavenDB is unreachable");
+
+            var cause = await lost.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var lostAt = DateTime.UtcNow;
+
+            Assert.IsType<LeaseTimeoutException>(cause);
+            Assert.True(lostAt < acquiredBefore + TimeSpan.FromSeconds(3), $"Lost {lostAt - acquiredBefore} after the acquire");
+            Assert.False(lease.CheckLease());
+        }
+
+        [Fact]
+        public async Task Heartbeat_should_not_wait_past_the_deadline_for_a_write_that_hangs()
+        {
+            using var store = NewDatabase();
+
+            // Without the cap, the hanging write would keep the owner for the whole 30s operation timeout
+            using var system = CreateSystem(store, "heartbeat-timeout = 3s\nheartbeat-interval = 900ms\nlease-operation-timeout = 30s");
+            var api = new ControlledLeaseApi(new RavenDbLeaseApi(store));
+            var lease = CreateLease(system, api);
+            var lost = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var acquiredBefore = DateTime.UtcNow;
+            Assert.True(await lease.Acquire(cause => lost.TrySetResult(cause)));
+            api.HangWrites = true;
+
+            await lost.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            var lostAt = DateTime.UtcNow;
+
+            // The first hanging write gets the whole time left, so the lease ends at the deadline (a small delay allowed)
+            Assert.True(lostAt < acquiredBefore + TimeSpan.FromSeconds(5), $"Lost {lostAt - acquiredBefore} after the acquire");
             Assert.False(lease.CheckLease());
         }
 
