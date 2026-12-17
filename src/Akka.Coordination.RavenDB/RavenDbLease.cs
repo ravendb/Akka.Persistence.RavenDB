@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
@@ -14,15 +13,12 @@ namespace Akka.Coordination.RavenDb
     /// </summary>
     public sealed class RavenDbLease : Lease
     {
-        // The monotonic clock for local deadlines: a change of the system clock doesn't move it. Shared with LeaseActor
-        internal static readonly Stopwatch Clock = Stopwatch.StartNew();
-
         private static int _actorCount;
 
         private readonly IActorRef _actor;
         private readonly TimeSpan _askTimeout;
 
-        // Until when the lease is safe to use, in Clock ticks; 0 when not held. Written only by the actor
+        // Until when the lease is safe to use, in UTC ticks; 0 when not held. Written only by the actor
         private long _validUntil;
 
         /// <summary>
@@ -74,10 +70,10 @@ namespace Akka.Coordination.RavenDb
         /// Returns <c>true</c> only while the lease is held and its last refresh is recent enough that no other owner
         /// can have taken it. Answered from local state, without a call to RavenDB.
         /// </summary>
-        public override bool CheckLease() => Clock.Elapsed.Ticks < Interlocked.Read(ref _validUntil);
+        public override bool CheckLease() => DateTime.UtcNow.Ticks < Interlocked.Read(ref _validUntil);
 
-        // Called by LeaseActor: until when CheckLease answers true, on Clock; TimeSpan.Zero when not held
-        internal void SetValidUntil(TimeSpan validUntil) => Interlocked.Exchange(ref _validUntil, validUntil.Ticks);
+        // Called by LeaseActor: until when CheckLease answers true, in UTC; DateTime.MinValue when not held
+        internal void SetValidUntil(DateTime validUntil) => Interlocked.Exchange(ref _validUntil, validUntil.Ticks);
 
         private async Task<bool> AskAsync(object message)
         {
