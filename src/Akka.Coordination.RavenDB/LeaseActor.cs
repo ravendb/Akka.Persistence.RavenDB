@@ -14,6 +14,7 @@ namespace Akka.Coordination.RavenDb
     internal sealed class LeaseActor : ReceiveActor, IWithTimers
     {
         private const string HeartbeatKey = "heartbeat";
+        private const string ExpireKey = "expire";
 
         private readonly RavenDbLease _lease;
         private readonly IRavenDbLeaseApi _api;
@@ -51,6 +52,7 @@ namespace Akka.Coordination.RavenDb
 
             ReceiveAsync<LeaseMessages.Acquire>(OnAcquireAsync);
             ReceiveAsync<LeaseMessages.Heartbeat>(_ => OnHeartbeatAsync());
+            Receive<LeaseMessages.Expire>(_ => OnExpire());
             ReceiveAsync<LeaseMessages.Release>(_ => OnReleaseAsync());
         }
 
@@ -99,12 +101,6 @@ namespace Akka.Coordination.RavenDb
             if (_index == 0)
                 return;
 
-            if (Now >= _validUntil) // TODO remove this as well?
-            {
-                Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
-                return;
-            }
-
             try
             {
                 var sentAt = Now;
@@ -116,10 +112,17 @@ namespace Akka.Coordination.RavenDb
             }
             catch (Exception e)
             {
-                // Retried at the next tick, until the deadline
+                // Retried at the next tick; the expire timer ends the lease at the deadline
                 _log.Warning(e, "Failed to refresh lease [{0}] for [{1}], retrying", LeaseName, OwnerName);
-                ScheduleHeartbeat();
             }
+        }
+
+        // The deadline passed without a successful write. RavenDB may be unreachable, so it can't tell us the lease is
+        // gone: the value expires there, and another owner may take it
+        private void OnExpire()
+        {
+            if (_index != 0)
+                Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
         }
 
         private async Task OnReleaseAsync()
@@ -179,24 +182,19 @@ namespace Akka.Coordination.RavenDb
             _index = index;
             _validUntil = sentAt + _ttl;
             _lease.SetValidUntil(_validUntil);
-            ScheduleHeartbeat();
-        }
 
-        // The next tick is scheduled after a write finishes, so ticks never pile up behind a slow write.
-        // The wait never passes the deadline, so the owner never claims the lease after it
-        private void ScheduleHeartbeat()
-        {
-            var left = _validUntil - Now;
-            var delay = left < TimeSpan.Zero ? TimeSpan.Zero : left < _interval ? left : _interval;
-            // TODO why not use StartPeriodicTimer with ttl / 3? 
-            Timers.StartSingleTimer(HeartbeatKey, LeaseMessages.Heartbeat.Instance, delay);
+            // Two timers, one job each: the heartbeat refreshes the value, the expire timer ends the lease at the
+            // deadline. Each successful write moves the expire timer (same key, so it replaces the previous one)
+            Timers.StartSingleTimer(ExpireKey, LeaseMessages.Expire.Instance, _validUntil - Now);
+            if (!Timers.IsTimerActive(HeartbeatKey))
+                Timers.StartPeriodicTimer(HeartbeatKey, LeaseMessages.Heartbeat.Instance, _interval);
         }
 
         private void Clear()
         {
             _index = 0;
             _lease.SetValidUntil(TimeSpan.Zero);
-            Timers.Cancel(HeartbeatKey);
+            Timers.CancelAll();
         }
 
         private void Lose(Exception? cause)

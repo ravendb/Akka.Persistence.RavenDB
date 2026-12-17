@@ -34,5 +34,13 @@ namespace Akka.Coordination.RavenDb
         {
             public static readonly Heartbeat Instance = new();
         }
+
+        /// <summary>
+        /// Sent by the lease actor's own timer at the deadline: the lease was not refreshed in time.
+        /// </summary>
+        public sealed class Expire : INoSerializationVerificationNeeded
+        {
+            public static readonly Expire Instance = new();
+        }
     }
 }
