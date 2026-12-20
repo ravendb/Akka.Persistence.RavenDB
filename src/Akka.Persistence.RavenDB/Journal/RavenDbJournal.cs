@@ -139,7 +139,7 @@ namespace Akka.Persistence.RavenDb.Journal
 
             while (true)
             {
-                await using var results = await session.Advanced.StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId),
+                await using var results = await session.Advanced.StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch,
                     startAfter: _store.GetEventSequenceId(persistenceId, fromSequenceNr - 1), token: cts.Token).ConfigureAwait(false);
                 while (await results.MoveNextAsync().ConfigureAwait(false))
                 {
@@ -282,7 +282,7 @@ namespace Akka.Persistence.RavenDb.Journal
                 session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
                 await using var results = await session.Advanced
-                    .StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), pageSize: batch, token: readCts.Token).ConfigureAwait(false);
+                    .StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, pageSize: batch, token: readCts.Token).ConfigureAwait(false);
                 while (await results.MoveNextAsync().ConfigureAwait(false))
                 {
                     var current = results.Current.Document;
