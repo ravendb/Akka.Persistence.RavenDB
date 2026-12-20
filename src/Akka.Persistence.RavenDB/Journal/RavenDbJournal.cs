@@ -125,7 +125,7 @@ namespace Akka.Persistence.RavenDb.Journal
 
             // metadata document will indicate what is the possible current max sequence on this node
             var currentMetadata = await session.LoadAsync<EventMetadata>(_store.GetEventMetadataId(persistenceId), cts.Token).ConfigureAwait(false);
-            var currentMax = currentMetadata.MaxSequenceNr;
+            var currentMax = currentMetadata?.MaxSequenceNr ?? 0;
 
             // when running in a cluster we can connect to a node that doesn't have all events just yet.
             // so we subscribe to the node to get notified when new events for this actor will arrive
