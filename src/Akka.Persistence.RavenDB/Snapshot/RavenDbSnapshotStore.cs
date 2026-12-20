@@ -149,6 +149,9 @@ namespace Akka.Persistence.RavenDb.Snapshot
 
             using var cts = _store.GetWriteCancellationTokenSource(cancellationToken);
             var snapshot = await session.LoadAsync<Types.Snapshot>(id, cts.Token).ConfigureAwait(false);
+            if (snapshot == null)
+                return;
+
             if (snapshot.Timestamp > metadata.Timestamp && metadata.Timestamp > DateTime.MinValue) // due to fixes done here: https://github.com/akkadotnet/akka.net/pull/7313
                 return;
 
