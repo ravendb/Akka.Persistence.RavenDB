@@ -98,7 +98,8 @@ namespace Akka.Persistence.RavenDb.Snapshot
 
             using var cts = _store.GetReadCancellationTokenSource(timeout: null, cancellationToken);
 
-            await using var results = await session.Advanced.StreamAsync<Types.Snapshot>(startsWith: GetSnapshotPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, startAfter: GetSnapshotId(persistenceId, criteria.MinSequenceNr - 1), token: cts.Token).ConfigureAwait(false);
+            var startAfter = criteria.MinSequenceNr > 0 ? GetSnapshotId(persistenceId, criteria.MinSequenceNr - 1) : null;
+            await using var results = await session.Advanced.StreamAsync<Types.Snapshot>(startsWith: GetSnapshotPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, startAfter: startAfter, token: cts.Token).ConfigureAwait(false);
             Types.Snapshot lastValidSnapshot = null; // yuck!
             while (await results.MoveNextAsync().ConfigureAwait(false)) 
             {
@@ -167,7 +168,8 @@ namespace Akka.Persistence.RavenDb.Snapshot
             session.Advanced.SessionInfo.SetContext(persistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
-            await using var results = await session.Advanced.StreamAsync<SnapshotMetadata>(startsWith: GetSnapshotPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, startAfter: GetSnapshotId(persistenceId, criteria.MinSequenceNr - 1), token: readCts.Token).ConfigureAwait(false);
+            var startAfter = criteria.MinSequenceNr > 0 ? GetSnapshotId(persistenceId, criteria.MinSequenceNr - 1) : null;
+            await using var results = await session.Advanced.StreamAsync<SnapshotMetadata>(startsWith: GetSnapshotPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, startAfter: startAfter, token: readCts.Token).ConfigureAwait(false);
             while (await results.MoveNextAsync().ConfigureAwait(false))
             {
                 var current = results.Current.Document;
