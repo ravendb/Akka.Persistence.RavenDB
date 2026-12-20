@@ -157,7 +157,7 @@ namespace Akka.Persistence.RavenDb.Journal
                     if (message.SequenceNr == toSequenceNr)
                         return;
 
-                    fromSequenceNr = message.SequenceNr;
+                    fromSequenceNr = message.SequenceNr + 1;
                 }
 
                 // no more events could be found for this actor

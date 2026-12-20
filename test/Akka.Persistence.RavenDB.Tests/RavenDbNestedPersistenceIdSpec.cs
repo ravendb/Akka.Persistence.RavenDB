@@ -1,33 +1,17 @@
-using Akka.Actor;
+using Akka.Configuration;
 using Akka.Persistence.Query;
 using Akka.Persistence.RavenDb.Query;
 using Akka.Streams;
 using Akka.Streams.Dsl;
-using Akka.TestKit;
 using Xunit.Abstractions;
 
 namespace Akka.Persistence.RavenDb.Tests
 {
-    public class RavenDbNestedPersistenceIdSpec : Akka.TestKit.Xunit2.TestKit, IClassFixture<RavenDbFixture>
+    public class RavenDbNestedPersistenceIdSpec : RavenDbPluginSpec
     {
-        private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-
-        private readonly string _databaseName;
-        private readonly IActorRef _journal;
-        private readonly IActorRef _snapshotStore;
-
         public RavenDbNestedPersistenceIdSpec(ITestOutputHelper output, RavenDbFixture fixture)
-            : base(fixture.CreateSpecConfigAndStore(nameof(RavenDbNestedPersistenceIdSpec), out var databaseName), nameof(RavenDbNestedPersistenceIdSpec), output)
+            : base(fixture, nameof(RavenDbNestedPersistenceIdSpec), output, Config.Empty)
         {
-            _databaseName = databaseName;
-            _journal = Persistence.Instance.Apply(Sys).JournalFor(null);
-            _snapshotStore = Persistence.Instance.Apply(Sys).SnapshotStoreFor(null);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            TestDriverExtension.DeleteDatabase(_databaseName);
         }
 
         [Fact]
@@ -75,7 +59,7 @@ namespace Akka.Persistence.RavenDb.Tests
             SaveSnapshot(nested, 1);
 
             var probe = CreateTestProbe();
-            _snapshotStore.Tell(new DeleteSnapshots(parent, SnapshotSelectionCriteria.Latest), probe.Ref);
+            SnapshotStore.Tell(new DeleteSnapshots(parent, SnapshotSelectionCriteria.Latest), probe.Ref);
             probe.ExpectMsg<DeleteSnapshotsSuccess>(Timeout);
 
             var snapshot = LoadSnapshot(nested);
@@ -112,66 +96,17 @@ namespace Akka.Persistence.RavenDb.Tests
         // RavenDB keeps document IDs in order, and "Events/p/" is also the start of "Events/p/nested/"
         private static (string Parent, string Nested) NewPersistenceIds()
         {
-            var parent = $"p{Guid.NewGuid():N}";
+            var parent = NewPersistenceId();
             return (parent, $"{parent}/nested");
         }
 
         private RavenDbReadJournal ReadJournal() => Sys.ReadJournalFor<RavenDbReadJournal>(RavenDbReadJournal.Identifier);
 
-        private void WriteEvents(string persistenceId, long fromSequenceNr, long toSequenceNr)
-        {
-            var writes = new List<IPersistentEnvelope>();
-            for (var sequenceNr = fromSequenceNr; sequenceNr <= toSequenceNr; sequenceNr++)
-                writes.Add(new AtomicWrite(new Persistent($"{persistenceId}-{sequenceNr}", sequenceNr, persistenceId, writerGuid: persistenceId)));
-
-            var probe = CreateTestProbe();
-            _journal.Tell(new WriteMessages(writes, probe.Ref, actorInstanceId: 1), probe.Ref);
-            probe.ExpectMsg<WriteMessagesSuccessful>(Timeout);
-            for (var i = 0; i < writes.Count; i++)
-                probe.ExpectMsg<WriteMessageSuccess>(Timeout);
-        }
-
         private void DeleteEvents(string persistenceId, long toSequenceNr)
         {
             var probe = CreateTestProbe();
-            _journal.Tell(new DeleteMessagesTo(persistenceId, toSequenceNr, probe.Ref), probe.Ref);
+            Journal.Tell(new DeleteMessagesTo(persistenceId, toSequenceNr, probe.Ref), probe.Ref);
             probe.ExpectMsg<DeleteMessagesSuccess>(Timeout);
-        }
-
-        private List<long> Replay(string persistenceId)
-        {
-            var probe = CreateTestProbe();
-            _journal.Tell(new ReplayMessages(1, long.MaxValue, long.MaxValue, persistenceId, probe.Ref), probe.Ref);
-
-            var sequenceNrs = new List<long>();
-            while (true)
-            {
-                var message = probe.ExpectMsg<object>(Timeout);
-                switch (message)
-                {
-                    case ReplayedMessage replayed:
-                        sequenceNrs.Add(replayed.Persistent.SequenceNr);
-                        break;
-                    case RecoverySuccess:
-                        return sequenceNrs;
-                    default:
-                        throw new InvalidOperationException($"Unexpected replay message: {message}");
-                }
-            }
-        }
-
-        private void SaveSnapshot(string persistenceId, long sequenceNr)
-        {
-            var probe = CreateTestProbe();
-            _snapshotStore.Tell(new SaveSnapshot(new SnapshotMetadata(persistenceId, sequenceNr, DateTime.UtcNow), $"{persistenceId}-{sequenceNr}"), probe.Ref);
-            probe.ExpectMsg<SaveSnapshotSuccess>(Timeout);
-        }
-
-        private SelectedSnapshot LoadSnapshot(string persistenceId)
-        {
-            var probe = CreateTestProbe();
-            _snapshotStore.Tell(new LoadSnapshot(persistenceId, SnapshotSelectionCriteria.Latest, long.MaxValue), probe.Ref);
-            return probe.ExpectMsg<LoadSnapshotResult>(Timeout).Snapshot;
         }
     }
 }
