@@ -98,12 +98,13 @@ namespace Akka.Coordination.RavenDb
 
             // RavenDB may be unreachable, so it can't tell us that the value expired: the deadline is checked here, and
             // the write never waits past it
-            var timeLeft = _validUntil - DateTime.UtcNow;
+            var now = DateTime.UtcNow;
+            var timeLeft = _validUntil - now;
             if (timeLeft > TimeSpan.Zero)
             {
                 try
                 {
-                    var expires = DateTime.UtcNow + _ttl;
+                    var expires = now + _ttl;
                     var result = await WriteOursAsync(expires, timeLeft < _operationTimeout ? timeLeft : _operationTimeout);
                     if (result.Successful)
                         Hold(result.Current!.Index, expires);
@@ -119,7 +120,8 @@ namespace Akka.Coordination.RavenDb
             }
 
             // The next tick comes at most one interval from now: when that is past the deadline, the lease ends now,
-            // a little early rather than after another owner may have taken it
+            // a little early rather than after another owner may have taken it. The clock is read again: the failed write
+            // may have taken up to timeLeft
             if (_validUntil - DateTime.UtcNow < _interval)
                 Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
         }
