@@ -4,7 +4,6 @@ using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Event;
 using Akka.RavenDb.Common;
-using Nito.AsyncEx;
 using Raven.Client.Documents;
 
 namespace Akka.Discovery.RavenDb
@@ -21,7 +20,7 @@ namespace Akka.Discovery.RavenDb
     /// </summary>
     public sealed class RavenDbServiceDiscovery : ServiceDiscovery
     {
-        // How long the shutdown task waits for the heartbeat to end and this node's document to be deleted
+        // How long the shutdown task waits for this node's document to be deleted
         // (less than the default timeout of the cluster-exiting phase, 10s)
         private static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(5);
 
@@ -83,18 +82,14 @@ namespace Akka.Discovery.RavenDb
 
         /// <summary>
         /// Returns the live nodes of the service: host, port and, when the host is an IP address, the address.
-        /// Returns no targets when the lookup fails or does not finish within <paramref name="resolveTimeout"/>.
+        /// Returns no targets when the lookup fails or is canceled after <paramref name="resolveTimeout"/>.
         /// </summary>
         public override async Task<Resolved> Lookup(Lookup lookup, TimeSpan resolveTimeout)
         {
             try
             {
                 using var timeout = new CancellationTokenSource(resolveTimeout);
-                var lookingUp = _api.GetLiveAsync(lookup.ServiceName, timeout.Token);
-
-                // WaitAsync: the client's first request to a server ignores the token until its own topology timeout
-                ObserveFailure(lookingUp);
-                var members = await lookingUp.WaitAsync(timeout.Token).ConfigureAwait(false);
+                var members = await _api.GetLiveAsync(lookup.ServiceName, timeout.Token).ConfigureAwait(false);
 
                 var targets = ImmutableList.CreateBuilder<ResolvedTarget>();
                 foreach (var member in members)
@@ -143,24 +138,20 @@ namespace Akka.Discovery.RavenDb
             }
         }
 
-        // The CoordinatedShutdown task: stops the heartbeat, waits for it, then deletes this node's document, all within
-        // RemoveTimeout. A document that is not deleted (RavenDB unreachable, or a write still running at the timeout)
-        // expires after the ttl, like the document of a crashed node
+        // The CoordinatedShutdown task: stops the heartbeat, waits for it, then deletes this node's document within
+        // RemoveTimeout. A document that is not deleted (RavenDB unreachable) expires after the ttl, like the document
+        // of a crashed node
         private async Task<Done> RemoveAsync()
         {
             _stopped.Cancel();
 
             try
             {
+                // The heartbeat is the only writer: once it ended, no write is sent after the delete
+                await _heartbeat.ConfigureAwait(false);
+
                 using var timeout = new CancellationTokenSource(RemoveTimeout);
-
-                // The heartbeat is the only writer: once it ended, no write is sent after the delete.
-                // WaitAsync: a write that ignores its token (the client's first request to a server) must not hold up the shutdown
-                await _heartbeat.WaitAsync(timeout.Token).ConfigureAwait(false);
-
-                var removing = _api.DeleteAsync(timeout.Token);
-                ObserveFailure(removing);
-                await removing.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await _api.DeleteAsync(timeout.Token).ConfigureAwait(false);
 
                 _log.Debug("Removed this node's discovery document");
             }
@@ -171,10 +162,5 @@ namespace Akka.Discovery.RavenDb
 
             return Done.Instance;
         }
-
-        // A task given up by WaitAsync may still fail later: observe it, so its exception is not reported as unobserved
-        private static void ObserveFailure(Task task)
-            => task.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
     }
 }

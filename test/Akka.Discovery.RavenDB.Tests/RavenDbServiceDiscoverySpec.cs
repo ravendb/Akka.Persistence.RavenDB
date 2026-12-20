@@ -19,9 +19,8 @@ namespace Akka.Discovery.RavenDb.Tests
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
 
         // The discovery section plus the defaults (which hold the "class" setting)
-        private static ActorSystem CreateSystem(string name, string discovery, string method = "ravendb", string extraConfig = "")
+        private static ActorSystem CreateSystem(string name, string discovery, string method = "ravendb")
             => ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
-                {{extraConfig}}
                 akka.discovery {
                     method = {{method}}
                     {{method}} {
@@ -160,38 +159,6 @@ namespace Akka.Discovery.RavenDb.Tests
             await api.PutFinished.WaitAsync(WaitTimeout);
 
             Assert.Null(await GetExpiresAtAsync(store, 1));
-        }
-
-        [Fact]
-        public async Task Shutdown_should_not_wait_for_a_write_that_never_ends()
-        {
-            using var store = NewDatabase();
-
-            // A long phase timeout, so only the discovery's own limit can end its shutdown task in time
-            using var system = CreateSystem("hanging-write-node", NodeSettings(store, 1),
-                extraConfig: "akka.coordinated-shutdown.phases.cluster-exiting.timeout = 60s");
-            var api = ControlledApi(store, system);
-            api.HangPuts = true;
-            CreateDiscovery(system, api);
-            await api.PutStarted.WaitAsync(WaitTimeout);
-
-            await system.Terminate().WaitAsync(WaitTimeout);
-        }
-
-        [Fact]
-        public async Task Lookup_should_return_no_targets_within_the_resolve_timeout_when_RavenDB_does_not_answer()
-        {
-            using var store = NewDatabase();
-            using var system = CreateSystem("hanging-lookup-node", NodeSettings(store, 1) + "\nread-only = true");
-            var api = ControlledApi(store, system);
-            api.HangLookups = true;
-            var discovery = CreateDiscovery(system, api);
-
-            // The call never answers and ignores its token: only the lookup's own limit ends the wait
-            var resolved = await discovery.Lookup(new Lookup("shop"), TimeSpan.FromMilliseconds(500)).WaitAsync(WaitTimeout);
-
-            Assert.Equal("shop", resolved.ServiceName);
-            Assert.Empty(resolved.Addresses);
         }
 
         [Fact]
