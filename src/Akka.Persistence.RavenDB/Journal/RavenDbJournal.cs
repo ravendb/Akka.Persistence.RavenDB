@@ -125,7 +125,7 @@ namespace Akka.Persistence.RavenDb.Journal
 
             // metadata document will indicate what is the possible current max sequence on this node
             var currentMetadata = await session.LoadAsync<EventMetadata>(_store.GetEventMetadataId(persistenceId), cts.Token).ConfigureAwait(false);
-            var currentMax = currentMetadata.MaxSequenceNr;
+            var currentMax = currentMetadata?.MaxSequenceNr ?? 0;
 
             // when running in a cluster we can connect to a node that doesn't have all events just yet.
             // so we subscribe to the node to get notified when new events for this actor will arrive
@@ -139,7 +139,7 @@ namespace Akka.Persistence.RavenDb.Journal
 
             while (true)
             {
-                await using var results = await session.Advanced.StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId),
+                await using var results = await session.Advanced.StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch,
                     startAfter: _store.GetEventSequenceId(persistenceId, fromSequenceNr - 1), token: cts.Token).ConfigureAwait(false);
                 while (await results.MoveNextAsync().ConfigureAwait(false))
                 {
@@ -157,7 +157,7 @@ namespace Akka.Persistence.RavenDb.Journal
                     if (message.SequenceNr == toSequenceNr)
                         return;
 
-                    fromSequenceNr = message.SequenceNr;
+                    fromSequenceNr = message.SequenceNr + 1;
                 }
 
                 // no more events could be found for this actor
@@ -282,7 +282,7 @@ namespace Akka.Persistence.RavenDb.Journal
                 session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
                 await using var results = await session.Advanced
-                    .StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), pageSize: batch, token: readCts.Token).ConfigureAwait(false);
+                    .StreamAsync<Types.Event>(startsWith: _store.GetEventPrefix(persistenceId), matches: StorageFormatExtensions.SequenceNrMatch, pageSize: batch, token: readCts.Token).ConfigureAwait(false);
                 while (await results.MoveNextAsync().ConfigureAwait(false))
                 {
                     var current = results.Current.Document;
