@@ -30,7 +30,7 @@ public class EventsByPersistenceId : ContinuousQuery<DocumentChange>
         session.Advanced.SessionInfo.SetContext(_persistenceId);
 
         using var cts = Ravendb.Store.GetReadCancellationTokenSource();
-        await using var results = await session.Advanced.StreamAsync<Journal.Types.Event>(startsWith: Ravendb.Store.GetEventPrefix(_persistenceId),
+        await using var results = await session.Advanced.StreamAsync<Journal.Types.Event>(startsWith: Ravendb.Store.GetEventPrefix(_persistenceId), matches: StorageFormatExtensions.SequenceNrMatch,
             startAfter: Ravendb.Store.GetEventSequenceId(_persistenceId, _fromSequenceNr), token: cts.Token).ConfigureAwait(false);
         while (await results.MoveNextAsync().ConfigureAwait(false))
         {

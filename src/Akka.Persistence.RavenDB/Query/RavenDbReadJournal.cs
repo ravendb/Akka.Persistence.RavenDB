@@ -106,6 +106,7 @@ namespace Akka.Persistence.RavenDb.Query
 
                     await using var results = await session.Advanced.StreamAsync<Journal.Types.Event>(
                         startsWith: _store.GetEventPrefix(persistenceId),
+                        matches: StorageFormatExtensions.SequenceNrMatch,
                         startAfter: _store.GetEventSequenceId(persistenceId, fromSequenceNr - 1),
                         token: cts.Token).ConfigureAwait(false);
                     while (await results.MoveNextAsync().ConfigureAwait(false))
