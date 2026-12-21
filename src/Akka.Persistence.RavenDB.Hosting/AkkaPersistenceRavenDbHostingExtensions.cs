@@ -408,9 +408,10 @@ namespace Akka.Persistence.RavenDb.Hosting
         }
 
         // The overloads below keep the signatures without snapshotBuilder, so assemblies compiled against earlier versions
-        // still find them. A source call that passes every one of their parameters also binds here, and forwards to the
-        // overloads above.
+        // still find them. A source call that passes every one of their parameters also binds here: it still works, with
+        // an Obsolete warning that says how to move to the overloads above.
 
+        [Obsolete("Kept for binary compatibility. Pass snapshotBuilder (null for none) to use the current overload.")]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
@@ -427,6 +428,7 @@ namespace Akka.Persistence.RavenDb.Hosting
             => WithRavenDbPersistence(builder, urls, databaseName, certificatePath, certificatePassword, modifyDocumentConventions, mode,
                 journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
 
+        [Obsolete("Kept for binary compatibility. Pass snapshotBuilder (null for none) to use the current overload.")]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
@@ -442,6 +444,7 @@ namespace Akka.Persistence.RavenDb.Hosting
             => WithRavenDbPersistence(builder, urls, databaseName, certificate, modifyDocumentConventions, mode,
                 journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
 
+        [Obsolete("Kept for binary compatibility. Pass snapshotBuilder (null for none) to use the current overload.")]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
@@ -456,6 +459,7 @@ namespace Akka.Persistence.RavenDb.Hosting
             => WithRavenDbPersistence(builder, urls, databaseName, modifyDocumentConventions, mode,
                 journalBuilder, autoInitialize, pluginIdentifier, isDefaultPlugin, snapshotBuilder: null);
 
+        [Obsolete("Kept for binary compatibility. Pass snapshotBuilder (null for none) to use the current overload.")]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
@@ -464,6 +468,7 @@ namespace Akka.Persistence.RavenDb.Hosting
             Action<AkkaPersistenceJournalBuilder>? journalBuilder)
             => WithRavenDbPersistence(builder, journalOptions, snapshotOptions, journalBuilder, snapshotBuilder: null);
 
+        [Obsolete("Kept for binary compatibility. Pass snapshotBuilder (null for none) to use the current overload.")]
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
             this AkkaConfigurationBuilder builder,
