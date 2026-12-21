@@ -2,7 +2,6 @@ using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -14,7 +13,7 @@ namespace Akka.Discovery.RavenDb.Tests
 
         private static RavenDbDiscoveryApi CreateApi(IDocumentStore store, string host = "node-1", int port = 8558, string service = "shop")
         {
-            var settings = CreateSettings(store, $$"""
+            var settings = CreateSettings($$"""
                 service-name = "{{service}}"
                 public-hostname = "{{host}}"
                 public-port = {{port}}
@@ -102,32 +101,6 @@ namespace Akka.Discovery.RavenDb.Tests
             var (stored, expiresAt) = await LoadAsync(store);
             Assert.NotNull(stored);
             Assert.NotNull(expiresAt);
-        }
-
-        [Theory]
-        [InlineData(OptimisticConcurrencyMode.Writes)]
-        [InlineData(OptimisticConcurrencyMode.WritesAndReads)]
-        public async Task Put_should_work_on_a_store_with_optimistic_concurrency(OptimisticConcurrencyMode mode)
-        {
-            using var database = NewDatabase();
-
-            // A shared application store may enable optimistic concurrency for all its sessions
-            using var store = new DocumentStore
-            {
-                Urls = database.Urls,
-                Database = database.Database,
-                Conventions = { OptimisticConcurrencyMode = mode }
-            }.Initialize();
-
-            var client = CreateApi(store);
-            await client.PutAsync(CancellationToken.None);
-            var (_, first) = await LoadAsync(store);
-
-            await Task.Delay(50);
-            await client.PutAsync(CancellationToken.None);
-
-            var (_, second) = await LoadAsync(store);
-            Assert.True(second > first, $"Expected {second:O} after {first:O}");
         }
 
         [Fact]

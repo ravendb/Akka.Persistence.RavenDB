@@ -41,7 +41,7 @@ namespace Akka.Coordination.RavenDb
         {
         }
 
-        // The api is given by tests; otherwise it is created on the lease's store
+        // The api is given by tests; otherwise it is created on the store of the persistence plugin
         internal RavenDbLease(LeaseSettings settings, ExtendedActorSystem system, IRavenDbLeaseApi? api) : base(settings)
         {
             var timeouts = settings.TimeoutSettings;

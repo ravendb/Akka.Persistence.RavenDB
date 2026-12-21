@@ -5,11 +5,6 @@ namespace Akka.Discovery.RavenDb.Tests
 {
     public class RavenDbDiscoverySettingsSpec
     {
-        private const string Connection = """
-            urls = ["http://localhost:8080"]
-            name = "AkkaDiscovery"
-            """;
-
         private static RavenDbDiscoverySettings Create(string discovery, string system = "")
             => RavenDbDiscoverySettings.Create(ConfigurationFactory.ParseString(system), ConfigurationFactory.ParseString(discovery));
 
@@ -19,48 +14,17 @@ namespace Akka.Discovery.RavenDb.Tests
             var config = RavenDbDiscoverySettings.DefaultConfiguration.GetConfig(RavenDbDiscoverySettings.ConfigPath);
 
             Assert.Equal("Akka.Discovery.RavenDb.RavenDbServiceDiscovery, Akka.Discovery.RavenDb", config.GetString("class"));
-            Assert.Equal("", config.GetString("store-name"));
-            Assert.Empty(config.GetStringList("urls"));
-            Assert.Equal("", config.GetString("name"));
-        }
-
-        [Fact]
-        public void Store_name_should_win_over_the_own_connection()
-        {
-            var settings = Create("""
-                                  store-name = "discovery"
-                                  urls = ["http://localhost:8080"]
-                                  certificate-path = "C:\\certs\\client.pfx"
-                                  """);
-
-            Assert.Equal("discovery", settings.StoreName);
-            Assert.Empty(settings.Urls);
-            Assert.Null(settings.DatabaseName);
-            Assert.Null(settings.CertificatePath);
-        }
-
-        [Fact]
-        public void No_connection_should_mean_the_default_store()
-        {
-            var settings = Create("");
-
-            Assert.Null(settings.StoreName);
-            Assert.Empty(settings.Urls);
-            Assert.Null(settings.DatabaseName);
         }
 
         [Fact]
         public void Defaults_should_be_used_for_unset_values()
         {
-            var settings = Create(Connection);
+            var settings = Create("");
 
             Assert.False(settings.ReadOnly);
             Assert.Equal("default", settings.ServiceName);
             Assert.Equal(Dns.GetHostName(), settings.HostName);
             Assert.Equal(8558, settings.Port);
-            Assert.Equal(["http://localhost:8080"], settings.Urls);
-            Assert.Equal("AkkaDiscovery", settings.DatabaseName);
-            Assert.Null(settings.CertificatePath);
             Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(30), settings.TtlHeartbeatInterval);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.OperationTimeout);
@@ -74,9 +38,6 @@ namespace Akka.Discovery.RavenDb.Tests
                 public-hostname = "node-1.example.com"
                 public-port = 18558
                 service-name = "shop"
-                urls = ["http://a:8080", "http://b:8080"]
-                name = "Discovery"
-                certificate-path = "C:\\certs\\client.pfx"
                 ttl = 60s
                 ttl-heartbeat-interval = 10s
                 operation-timeout = 3s
@@ -86,9 +47,6 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("node-1.example.com", settings.HostName);
             Assert.Equal(18558, settings.Port);
             Assert.Equal("shop", settings.ServiceName);
-            Assert.Equal(["http://a:8080", "http://b:8080"], settings.Urls);
-            Assert.Equal("Discovery", settings.DatabaseName);
-            Assert.Equal("C:\\certs\\client.pfx", settings.CertificatePath);
             Assert.Equal(TimeSpan.FromSeconds(60), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.TtlHeartbeatInterval);
             Assert.Equal(TimeSpan.FromSeconds(3), settings.OperationTimeout);
@@ -97,7 +55,7 @@ namespace Akka.Discovery.RavenDb.Tests
         [Fact]
         public void Host_name_should_fall_back_to_the_remoting_public_host_name()
         {
-            var settings = Create(Connection, "akka.remote.dot-netty.tcp.public-hostname = \"remote-host\"");
+            var settings = Create("", "akka.remote.dot-netty.tcp.public-hostname = \"remote-host\"");
 
             Assert.Equal("remote-host", settings.HostName);
         }
@@ -105,7 +63,7 @@ namespace Akka.Discovery.RavenDb.Tests
         [Fact]
         public void Own_host_name_should_win_over_the_remoting_public_host_name()
         {
-            var settings = Create(Connection + "\npublic-hostname = \"own-host\"", "akka.remote.dot-netty.tcp.public-hostname = \"remote-host\"");
+            var settings = Create("public-hostname = \"own-host\"", "akka.remote.dot-netty.tcp.public-hostname = \"remote-host\"");
 
             Assert.Equal("own-host", settings.HostName);
         }
@@ -113,30 +71,22 @@ namespace Akka.Discovery.RavenDb.Tests
         [Fact]
         public void Settings_should_be_read_from_the_default_section_of_the_system_configuration()
         {
-            var system = ConfigurationFactory.ParseString($$"""
-                akka.discovery.ravendb {
-                    {{Connection}}
-                    service-name = "shop"
-                }
-                """);
+            var system = ConfigurationFactory.ParseString("""akka.discovery.ravendb.service-name = "shop" """);
 
             var settings = RavenDbDiscoverySettings.Create(system);
 
             Assert.Equal("shop", settings.ServiceName);
-            Assert.Equal("AkkaDiscovery", settings.DatabaseName);
         }
 
         [Theory]
-        [InlineData("name = \"AkkaDiscovery\"", "urls")]
-        [InlineData("urls = [\"http://localhost:8080\"]", "name")]
-        [InlineData(Connection + "\nservice-name = \"\"", "service-name")]
-        [InlineData(Connection + "\npublic-port = 0", "public-port")]
-        [InlineData(Connection + "\npublic-port = 65536", "public-port")]
-        [InlineData(Connection + "\nttl = 0s", "ttl")]
-        [InlineData(Connection + "\nttl-heartbeat-interval = 2m", "ttl-heartbeat-interval")]
-        [InlineData(Connection + "\nttl-heartbeat-interval = 90s", "ttl-heartbeat-interval")]
-        [InlineData(Connection + "\nttl-heartbeat-interval = 46s", "ttl-heartbeat-interval")]
-        [InlineData(Connection + "\noperation-timeout = 0s", "operation-timeout")]
+        [InlineData("service-name = \"\"", "service-name")]
+        [InlineData("public-port = 0", "public-port")]
+        [InlineData("public-port = 65536", "public-port")]
+        [InlineData("ttl = 0s", "ttl")]
+        [InlineData("ttl-heartbeat-interval = 2m", "ttl-heartbeat-interval")]
+        [InlineData("ttl-heartbeat-interval = 90s", "ttl-heartbeat-interval")]
+        [InlineData("ttl-heartbeat-interval = 46s", "ttl-heartbeat-interval")]
+        [InlineData("operation-timeout = 0s", "operation-timeout")]
         public void Invalid_settings_should_throw(string discovery, string key)
         {
             var exception = Assert.Throws<ConfigurationException>(() => Create(discovery));

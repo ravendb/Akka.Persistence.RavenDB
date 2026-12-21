@@ -3,8 +3,8 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Event;
-using Akka.RavenDb.Common;
-using Raven.Client.Documents;
+using Akka.Persistence.RavenDb;
+using Akka.Persistence.RavenDb.Journal;
 
 namespace Akka.Discovery.RavenDb
 {
@@ -14,6 +14,7 @@ namespace Akka.Discovery.RavenDb
     /// <summary>
     /// Service discovery on RavenDB: each node writes its own document every <c>ttl-heartbeat-interval</c>, with
     /// <c>@expires</c> = now + <c>ttl</c>, and a lookup returns the nodes of the service whose document has not expired.
+    /// The documents are in the database of the RavenDB persistence plugin, written through its document store (<see cref="RavenDbPersistence.Store"/>).
     /// Akka.NET creates it from the <c>class</c> setting of the discovery method (by default <c>akka.discovery.ravendb</c>).
     /// Creating it never waits for RavenDB, so an unreachable server does not fail the actor system: a failed write is
     /// tried again at the next heartbeat, and a failed lookup returns no targets.
@@ -42,12 +43,21 @@ namespace Akka.Discovery.RavenDb
         {
         }
 
-        // The api is given by tests; otherwise it is created on the discovery's store
+        // The api is given by tests; otherwise it is created on the store of the persistence plugin
         internal RavenDbServiceDiscovery(ExtendedActorSystem system, Config config, IRavenDbDiscoveryApi? api)
         {
             _log = Logging.GetLogger(system, typeof(RavenDbServiceDiscovery));
             _settings = RavenDbDiscoverySettings.Create(system.Settings.Config, config);
-            _api = api ?? new RavenDbDiscoveryApi(GetStore(_settings, RavenDbStores.Get(system)), _settings);
+            if (api is null)
+            {
+                if (system.Settings.Config.HasPath(RavenDbJournalConfiguration.Identifier) == false)
+                    throw new ConfigurationException(
+                        $"RavenDB discovery uses the connection of the RavenDB persistence plugin: configure '{RavenDbJournalConfiguration.Identifier}'");
+
+                api = new RavenDbDiscoveryApi(RavenDbPersistence.Get(system).Store, _settings);
+            }
+
+            _api = api;
 
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
 
@@ -64,20 +74,6 @@ namespace Akka.Discovery.RavenDb
             CoordinatedShutdown.Get(system).AddTask(CoordinatedShutdown.PhaseClusterExiting, "remove-ravendb-discovery-member", RemoveAsync);
 
             _log.Debug("Started RavenDB discovery: {0}", _settings);
-        }
-
-        private static IDocumentStore GetStore(RavenDbDiscoverySettings settings, RavenDbStores stores)
-        {
-            if (settings.StoreName is not null)
-                return stores.GetStore(settings.StoreName);
-
-            if (settings.DatabaseName is not null)
-                return stores.GetStore(new RavenDbStoreSettings(settings.Urls, settings.DatabaseName, settings.CertificatePath));
-
-            return stores.FindStore(RavenDbStoreSettings.DefaultStoreName)
-                   ?? throw new ConfigurationException(
-                       "RavenDB discovery has no connection: set 'store-name', or 'urls' and 'name', or configure the default store " +
-                       $"'{RavenDbStoreSettings.ConfigPath}.{RavenDbStoreSettings.DefaultStoreName}'");
         }
 
         /// <summary>

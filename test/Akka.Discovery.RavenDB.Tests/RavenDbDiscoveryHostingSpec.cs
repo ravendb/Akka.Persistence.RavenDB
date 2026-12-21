@@ -1,6 +1,6 @@
 using Akka.Actor;
 using Akka.Hosting;
-using Akka.RavenDb.Common.Hosting;
+using Akka.Persistence.RavenDb.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -33,9 +33,6 @@ namespace Akka.Discovery.RavenDb.Tests
                 HostName = "node-1.shop",
                 Port = 18558,
                 ServiceName = "shop",
-                Urls = ["http://a:8080", "http://b:8080"],
-                Name = "discovery",
-                CertificatePath = @"C:\certs\client.pfx",
                 Ttl = TimeSpan.FromMinutes(5),
                 TtlHeartbeatInterval = TimeSpan.FromSeconds(20),
                 OperationTimeout = TimeSpan.FromSeconds(7)
@@ -48,9 +45,6 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("node-1.shop", settings.HostName);
             Assert.Equal(18558, settings.Port);
             Assert.Equal("shop", settings.ServiceName);
-            Assert.Equal(["http://a:8080", "http://b:8080"], settings.Urls);
-            Assert.Equal("discovery", settings.DatabaseName);
-            Assert.Equal(@"C:\certs\client.pfx", settings.CertificatePath);
             Assert.Equal(TimeSpan.FromMinutes(5), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(20), settings.TtlHeartbeatInterval);
             Assert.Equal(TimeSpan.FromSeconds(7), settings.OperationTimeout);
@@ -59,17 +53,14 @@ namespace Akka.Discovery.RavenDb.Tests
         [Fact]
         public void Unset_options_should_keep_the_defaults()
         {
-            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(["http://a:8080"], "discovery"));
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions()));
 
             Assert.Equal("ravendb", config.GetString("akka.discovery.method"));
 
             var settings = ReadSettings(config);
-            Assert.Equal(["http://a:8080"], settings.Urls);
-            Assert.Equal("discovery", settings.DatabaseName);
             Assert.False(settings.ReadOnly);
             Assert.Equal("default", settings.ServiceName);
             Assert.Equal(8558, settings.Port);
-            Assert.Null(settings.CertificatePath);
             Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);
             Assert.Equal(TimeSpan.FromSeconds(30), settings.TtlHeartbeatInterval);
             Assert.Equal(TimeSpan.FromSeconds(10), settings.OperationTimeout);
@@ -78,16 +69,9 @@ namespace Akka.Discovery.RavenDb.Tests
         [Fact]
         public void Configure_action_should_set_the_options()
         {
-            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(options =>
-            {
-                options.Urls = ["http://a:8080"];
-                options.Name = "discovery";
-                options.ServiceName = "shop";
-            }));
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(options => options.ServiceName = "shop"));
 
-            var settings = ReadSettings(config);
-            Assert.Equal("discovery", settings.DatabaseName);
-            Assert.Equal("shop", settings.ServiceName);
+            Assert.Equal("shop", ReadSettings(config).ServiceName);
         }
 
         [Fact]
@@ -96,24 +80,18 @@ namespace Akka.Discovery.RavenDb.Tests
             var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
             {
                 ConfigPath = "my-ravendb",
-                Urls = ["http://a:8080"],
-                Name = "discovery"
+                ServiceName = "shop"
             }));
 
             Assert.Equal("my-ravendb", config.GetString("akka.discovery.method"));
             Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.my-ravendb.class")));
-            Assert.Equal("discovery", ReadSettings(config, "my-ravendb").DatabaseName);
+            Assert.Equal("shop", ReadSettings(config, "my-ravendb").ServiceName);
         }
 
         [Fact]
         public void Not_default_plugin_should_not_set_the_discovery_method()
         {
-            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
-            {
-                IsDefaultPlugin = false,
-                Urls = ["http://a:8080"],
-                Name = "discovery"
-            }));
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions { IsDefaultPlugin = false }));
 
             Assert.False(config.HasPath("akka.discovery.method"));
             Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.ravendb.class")));
@@ -126,12 +104,11 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             using var store = NewDatabase();
             using var host = new HostBuilder()
-                .ConfigureServices(services => services.AddAkka("hosting-discovery-spec",
-                    builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
+                .ConfigureServices(services => services.AddAkka("hosting-discovery-spec", builder => builder
+                    .WithRavenDbPersistence(store.Urls, store.Database)
+                    .WithRavenDbDiscovery(new RavenDbDiscoveryOptions
                     {
                         ConfigPath = configPath,
-                        Urls = store.Urls,
-                        Name = store.Database,
                         ServiceName = "shop",
                         HostName = "127.0.0.1",
                         Port = 18558
@@ -144,36 +121,6 @@ namespace Akka.Discovery.RavenDb.Tests
                 // The default discovery method is the one Cluster Bootstrap uses
                 var system = host.Services.GetRequiredService<ActorSystem>();
                 await AssertFindsThisNodeAsync(Assert.IsType<RavenDbServiceDiscovery>(Discovery.Get(system).Default));
-            }
-            finally
-            {
-                await host.StopAsync();
-            }
-        }
-
-        [Fact]
-        public async Task Discovery_should_use_the_shared_store_named_in_the_options()
-        {
-            using var store = NewDatabase();
-            using var host = new HostBuilder()
-                .ConfigureServices(services => services.AddAkka("hosting-discovery-spec", builder => builder
-                    .WithRavenDbStore("discovery", store.Urls, store.Database)
-                    .WithRavenDbDiscovery(options =>
-                    {
-                        options.StoreName = "discovery";
-                        options.ServiceName = "shop";
-                        options.HostName = "127.0.0.1";
-                        options.Port = 18558;
-                    })))
-                .Build();
-            await host.StartAsync();
-
-            try
-            {
-                var system = host.Services.GetRequiredService<ActorSystem>();
-                Assert.Equal("discovery", ReadSettings(system.Settings.Config).StoreName);
-
-                await AssertFindsThisNodeAsync(Discovery.Get(system).Default);
             }
             finally
             {
