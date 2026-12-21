@@ -1,18 +1,24 @@
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
-using Akka.RavenDb.Common;
-using Raven.Client.Documents;
+using Akka.Persistence.RavenDb;
+using Akka.Persistence.RavenDb.Journal;
 
 namespace Akka.Coordination.RavenDb
 {
     /// <summary>
-    /// A lease stored in RavenDB as a compare-exchange value. Configured in the <c>akka.coordination.lease.ravendb</c>
+    /// A lease stored in RavenDB as a compare-exchange value, in the database of the RavenDB persistence plugin and through
+    /// its document store (<see cref="RavenDbPersistence.Store"/>). Configured in the <c>akka.coordination.lease.ravendb</c>
     /// section (see <see cref="DefaultConfiguration"/>) and created by Akka's <see cref="LeaseProvider"/>.
     /// The RavenDB calls run in one actor, one message at a time, so Acquire, Release and the heartbeat never run at the same time.
     /// </summary>
     public sealed class RavenDbLease : Lease
     {
+        /// <summary>
+        /// Path of the lease section in the configuration.
+        /// </summary>
+        public const string ConfigPath = "akka.coordination.lease.ravendb";
+
         private static int _actorCount;
 
         private readonly IActorRef _actor;
@@ -47,7 +53,15 @@ namespace Akka.Coordination.RavenDb
                     $"RavenDB lease setting 'heartbeat-interval' ({timeouts.HeartbeatInterval}) must be less than a third of " +
                     $"'heartbeat-timeout' ({timeouts.HeartbeatTimeout})");
 
-            api ??= new RavenDbLeaseApi(GetStore(RavenDbLeaseSettings.Create(settings.LeaseConfig), RavenDbStores.Get(system)));
+            if (api is null)
+            {
+                if (system.Settings.Config.HasPath(RavenDbJournalConfiguration.Identifier) == false)
+                    throw new ConfigurationException(
+                        $"RavenDB lease uses the connection of the RavenDB persistence plugin: configure '{RavenDbJournalConfiguration.Identifier}'");
+
+                api = new RavenDbLeaseApi(RavenDbPersistence.Get(system).Store);
+            }
+
             _askTimeout = timeouts.OperationTimeout;
             _actor = system.SystemActorOf(Props.Create(() => new LeaseActor(this, api)),
                 $"ravendb-lease-{Interlocked.Increment(ref _actorCount)}");
@@ -86,21 +100,6 @@ namespace Akka.Coordination.RavenDb
                 throw new LeaseTimeoutException(
                     $"Lease [{Settings.LeaseName}] for [{Settings.OwnerName}] did not answer within {_askTimeout}", e);
             }
-        }
-
-        // The stores are shared, so all the leases of one connection (Sharding makes one per shard) use one store
-        private static IDocumentStore GetStore(RavenDbLeaseSettings settings, RavenDbStores stores)
-        {
-            if (settings.StoreName is not null)
-                return stores.GetStore(settings.StoreName);
-
-            if (settings.Name is not null)
-                return stores.GetStore(new RavenDbStoreSettings(settings.Urls, settings.Name, settings.CertificatePath));
-
-            return stores.FindStore(RavenDbStoreSettings.DefaultStoreName)
-                   ?? throw new ConfigurationException(
-                       "RavenDB lease has no connection: set 'store-name', or 'urls' and 'name', or configure the default store " +
-                       $"'{RavenDbStoreSettings.ConfigPath}.{RavenDbStoreSettings.DefaultStoreName}'");
         }
     }
 }
