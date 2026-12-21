@@ -19,20 +19,38 @@ namespace Akka.Persistence.RavenDb
         public DocumentStore Instance => _instance.Value;
         private readonly Lazy<DocumentStore> _instance;
 
+        // False for the store of the actor system, which is disposed when the actor system terminates
+        private readonly bool _ownsStore = true;
+
         public RavenDbStore(RavenDbConfiguration configuration)
         {
             Configuration = configuration;
-            _instance = new Lazy<DocumentStore>(GetStore);
+            _instance = new Lazy<DocumentStore>(() => CreateStore(Configuration));
         }
 
-        private DocumentStore GetStore()
+        /// <summary>
+        /// Uses the store of the actor system (<see cref="RavenDbPersistence.Store"/>) when the connection settings are the journal's, or else creates its own store.
+        /// </summary>
+        public RavenDbStore(RavenDbConfiguration configuration, ActorSystem system) : this(configuration)
+        {
+            var persistence = RavenDbPersistence.Get(system);
+
+            // Backward compatibility: a plugin configured with another connection than the journal's keeps its own store
+            if (configuration.HasSameConnectionAs(persistence.JournalConfiguration) == false)
+                return;
+
+            _ownsStore = false;
+            _instance = new Lazy<DocumentStore>(() => persistence.Store);
+        }
+
+        internal static DocumentStore CreateStore(RavenDbConfiguration configuration)
         {
             var store = new DocumentStore
             {
-                Urls = Configuration.Urls,
-                Certificate = Configuration.Certificate,
-                Conventions = Configuration.ToDocumentConventions(),
-                Database = Configuration.Name,
+                Urls = configuration.Urls,
+                Certificate = configuration.Certificate,
+                Conventions = configuration.ToDocumentConventions(),
+                Database = configuration.Name,
             };
             
             store.Initialize();
@@ -214,7 +232,9 @@ namespace Akka.Persistence.RavenDb
         {
             _stopTokenSource.Cancel();
             _stopTokenSource.Dispose();
-            Instance?.Dispose();
+
+            if (_ownsStore)
+                Instance?.Dispose();
         }
     }
 
@@ -225,6 +245,14 @@ namespace Akka.Persistence.RavenDb
         public RavenDbSnapshotConfiguration SnapshotConfiguration;
 
         public readonly Akka.Serialization.Serialization Serialization;
+
+        private readonly Lazy<DocumentStore> _store;
+
+        /// <summary>
+        /// The document store of the actor system, created on first use from the journal's connection settings and disposed when the actor system terminates.
+        /// The journal, the snapshot store and the read journal use it when their connection settings are the journal's.
+        /// </summary>
+        public DocumentStore Store => _store.Value;
 
         public RavenDbPersistence(ExtendedActorSystem system)
         {
@@ -240,6 +268,13 @@ namespace Akka.Persistence.RavenDb
             QueryConfiguration = new RavenDbQueryConfiguration(queryConfig);
 
             Serialization = system.Serialization;
+
+            _store = new Lazy<DocumentStore>(() => RavenDbStore.CreateStore(JournalConfiguration));
+            system.RegisterOnTermination(() =>
+            {
+                if (_store.IsValueCreated)
+                    _store.Value.Dispose();
+            });
         }
 
         public static RavenDbPersistence Get(ActorSystem system)

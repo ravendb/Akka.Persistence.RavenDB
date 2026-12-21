@@ -66,6 +66,17 @@ namespace Akka.Persistence.RavenDb
 
         protected abstract RavenDbSetup GetSetup(ActorSystem system);
 
+        // True when one document store can serve both: same servers, database, certificate and conventions
+        internal bool HasSameConnectionAs(RavenDbConfiguration other)
+        {
+            return Urls.SequenceEqual(other.Urls) &&
+                   string.Equals(Name, other.Name, StringComparison.OrdinalIgnoreCase) &&
+                   Certificate?.Thumbprint == other.Certificate?.Thumbprint &&
+                   HttpVersion == other.HttpVersion &&
+                   DisableTcpCompression == other.DisableTcpCompression &&
+                   Equals(ModifyDocumentConventions, other.ModifyDocumentConventions);
+        }
+
         public DocumentConventions ToDocumentConventions()
         {
             var conventions = new DocumentConventions

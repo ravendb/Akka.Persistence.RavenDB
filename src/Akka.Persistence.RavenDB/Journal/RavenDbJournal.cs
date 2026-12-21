@@ -33,7 +33,7 @@ namespace Akka.Persistence.RavenDb.Journal
         {
             _configuration = configuration;
             _serialization = Context.System.Serialization;
-            _store = new RavenDbStore(_configuration);
+            _store = new RavenDbStore(_configuration, Context.System);
         }
 
         public async Task<object> Initialize()
