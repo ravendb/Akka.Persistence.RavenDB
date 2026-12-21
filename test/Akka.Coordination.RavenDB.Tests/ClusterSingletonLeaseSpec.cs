@@ -33,7 +33,7 @@ namespace Akka.Coordination.RavenDb.Tests
                     port = 0
                 }
                 akka.cluster.singleton {
-                    use-lease = "{{RavenDbLeaseSettings.ConfigPath}}"
+                    use-lease = "{{RavenDbLease.ConfigPath}}"
                     lease-retry-interval = 1s
                 }
                 # Keep the ActorSystem running after it leaves the cluster, so a test can check the lease afterwards
@@ -42,12 +42,12 @@ namespace Akka.Coordination.RavenDb.Tests
                     run-by-actor-system-terminate = off
                 }
                 akka.coordination.lease.ravendb {
-                    urls = ["{{store.Urls[0]}}"]
-                    name = "{{store.Database}}"
                     heartbeat-timeout = 30s
                     heartbeat-interval = 1s
                 }
-                """).WithFallback(RavenDbLease.DefaultConfiguration);
+                """)
+                .WithFallback(PersistenceConnection(store.Urls[0], store.Database))
+                .WithFallback(RavenDbLease.DefaultConfiguration);
 
             return ActorSystem.Create(SystemName, config);
         }

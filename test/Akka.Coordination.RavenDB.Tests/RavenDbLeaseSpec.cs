@@ -1,9 +1,9 @@
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
-using Akka.RavenDb.Common;
+using Akka.Persistence.RavenDb;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 using Raven.Client.ServerWide.Operations;
 
 namespace Akka.Coordination.RavenDb.Tests
@@ -19,11 +19,11 @@ namespace Akka.Coordination.RavenDb.Tests
         {
             var config = ConfigurationFactory.ParseString($$"""
                 akka.coordination.lease.ravendb {
-                    urls = ["{{url}}"]
-                    name = "{{database}}"
                     {{settings}}
                 }
-                """).WithFallback(RavenDbLease.DefaultConfiguration);
+                """)
+                .WithFallback(PersistenceConnection(url, database))
+                .WithFallback(RavenDbLease.DefaultConfiguration);
 
             return ActorSystem.Create("lease-spec", config);
         }
@@ -32,7 +32,7 @@ namespace Akka.Coordination.RavenDb.Tests
             => CreateSystem(store.Urls[0], store.Database, settings);
 
         private static Lease GetLease(ActorSystem system, string owner, string leaseName = LeaseName)
-            => LeaseProvider.Get(system).GetLease(leaseName, RavenDbLeaseSettings.ConfigPath, owner);
+            => LeaseProvider.Get(system).GetLease(leaseName, RavenDbLease.ConfigPath, owner);
 
         [Fact]
         public void Lease_provider_should_create_a_RavenDb_lease_from_the_configuration()
@@ -156,7 +156,7 @@ namespace Akka.Coordination.RavenDb.Tests
             var lease = GetLease(system, "owner-1");
             var lost = false;
             Assert.True(await lease.Acquire(_ => Volatile.Write(ref lost, true)));
-            var requests = RavenDbStores.Get(system).GetStore(new RavenDbStoreSettings(store.Urls, store.Database)).GetRequestExecutor();
+            var requests = RavenDbPersistence.Get(system).Store.GetRequestExecutor();
 
             Assert.True(await lease.Release());
             var afterRelease = requests.NumberOfServerRequests;
@@ -231,7 +231,7 @@ namespace Akka.Coordination.RavenDb.Tests
         // A lease on a controlled API, created like LeaseProvider creates it
         private static RavenDbLease CreateLease(ActorSystem system, IRavenDbLeaseApi api, string owner = "owner-1")
         {
-            var config = system.Settings.Config.GetConfig(RavenDbLeaseSettings.ConfigPath);
+            var config = system.Settings.Config.GetConfig(RavenDbLease.ConfigPath);
             return new RavenDbLease(LeaseSettings.Create(config, LeaseName, owner), (ExtendedActorSystem)system, api);
         }
 
@@ -483,67 +483,28 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Lease_with_its_own_connection_should_use_the_shared_store_of_that_connection()
+        public async Task Lease_should_use_the_store_of_the_persistence_plugin()
         {
             using var store = NewDatabase();
             using var system = CreateSystem(store);
+            var persistenceStore = RavenDbPersistence.Get(system).Store;
+
+            // The first request also fetches the topology, so count from after it
+            await persistenceStore.Maintenance.SendAsync(new GetStatisticsOperation());
+            var requests = persistenceStore.GetRequestExecutor().NumberOfServerRequests;
 
             Assert.True(await GetLease(system, "owner-1").Acquire());
 
-            // The lease sent its requests through the registry's store for this connection
-            var shared = RavenDbStores.Get(system).GetStore(new RavenDbStoreSettings(store.Urls, store.Database));
-            Assert.True(shared.GetRequestExecutor().NumberOfServerRequests > 0);
+            Assert.True(persistenceStore.GetRequestExecutor().NumberOfServerRequests > requests);
         }
 
         [Fact]
-        public async Task Lease_with_a_store_name_should_use_that_store_and_ignore_its_own_connection()
+        public void Lease_should_not_be_created_without_the_connection_of_the_persistence_plugin()
         {
-            using var store = NewDatabase();
-            using var system = CreateSystemWith(
-                lease: """
-                       store-name = "leases"
-                       urls = ["http://127.0.0.1:1"]
-                       name = "unreachable"
-                       """,
-                other: $$"""akka.ravendb.stores.leases { urls = ["{{store.Urls[0]}}"], name = "{{store.Database}}" }""");
-
-            Assert.True(await GetLease(system, "owner-1").Acquire());
-        }
-
-        [Fact]
-        public async Task Lease_without_a_connection_should_use_the_default_store_and_never_dispose_a_store_of_the_application()
-        {
-            using var store = NewDatabase();
-            var disposed = false;
-            store.AfterDispose += (_, _) => disposed = true;
-            var system = CreateSystemWith(lease: "", setup: new RavenDbStoresSetup().AddStore(RavenDbStoreSettings.DefaultStoreName, store));
-
-            Assert.True(await GetLease(system, "owner-1").Acquire());
-
-            await system.Terminate();
-            Assert.False(disposed);
-        }
-
-        [Fact]
-        public void Lease_without_any_connection_should_not_be_created()
-        {
-            using var system = CreateSystemWith(lease: "");
+            using var system = ActorSystem.Create("lease-spec", RavenDbLease.DefaultConfiguration);
 
             var e = Assert.ThrowsAny<Exception>(() => GetLease(system, "owner-1"));
-            Assert.Contains("RavenDB lease has no connection", e.ToString());
-        }
-
-        private static ActorSystem CreateSystemWith(string lease, string other = "", RavenDbStoresSetup? setup = null)
-        {
-            var config = ConfigurationFactory.ParseString($$"""
-                akka.coordination.lease.ravendb {
-                    {{lease}}
-                }
-                {{other}}
-                """).WithFallback(RavenDbLease.DefaultConfiguration);
-
-            var bootstrap = BootstrapSetup.Create().WithConfig(config);
-            return ActorSystem.Create("lease-spec", setup is null ? ActorSystemSetup.Create(bootstrap) : bootstrap.And(setup));
+            Assert.Contains("RavenDB lease uses the connection of the RavenDB persistence plugin: configure 'akka.persistence.journal.ravendb'", e.ToString());
         }
     }
 }

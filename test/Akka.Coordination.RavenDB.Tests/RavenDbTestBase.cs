@@ -1,5 +1,7 @@
+using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
 using Akka.Coordination.RavenDb.Types;
+using Akka.Persistence.RavenDb;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Embedded;
@@ -25,6 +27,15 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         protected IDocumentStore NewDatabase() => GetDocumentStore();
+
+        // The connection of the persistence plugin, which the lease uses
+        protected static Config PersistenceConnection(string url, string database)
+            => ConfigurationFactory.ParseString($$"""
+                akka.persistence.journal.ravendb {
+                    urls = ["{{url}}"]
+                    name = "{{database}}"
+                }
+                """).WithFallback(RavenDbPersistence.DefaultConfiguration());
 
         // An expiration far enough away that a lease written by a test never expires during it
         protected static DateTime ExpiresLater() => DateTime.UtcNow.AddMinutes(5);

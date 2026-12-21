@@ -206,8 +206,9 @@ When the owner releases the lease, the value is deleted and another node can tak
 without releasing it, RavenDB deletes the value after it expires, so another node can take the lease after `heartbeat-timeout`
 plus up to the server's compare-exchange expiration interval (`Cluster.CompareExchangeExpiredDeleteFrequencyInSec`, 60 seconds by default).
 
-The lease connects through the [shared store](#shared-document-stores) named by `store-name`; otherwise through its own
-`urls` and `name`; otherwise through the default shared store.
+The lease uses the database and the document store of the persistence plugin: the connection configured in
+`akka.persistence.journal.ravendb` (for example with `WithRavenDbPersistence`). The persistence plugin must be configured,
+even when the actor system uses no other part of it.
 
 Requirements:
   * The database must exist; the lease does not create it.
@@ -218,9 +219,10 @@ Requirements:
 With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:
 
 ```csharp
-var leaseOptions = new RavenDbLeaseOption { Urls = new[] { "http://localhost:8080" }, Name = "AkkaLeases" };
+var leaseOptions = new RavenDbLeaseOption();
 
 builder
+    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage")
     .WithRavenDbLease(leaseOptions)
     .WithSingleton<MySingletonKey>("my-singleton", Props.Create<MySingleton>(), new ClusterSingletonOptions
     {
@@ -228,16 +230,12 @@ builder
     });
 ```
 
-With _HOCON_, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a fallback:
+With _HOCON_, configure the persistence plugin, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a fallback:
 
 ```hocon
 akka.cluster.singleton.use-lease = "akka.coordination.lease.ravendb"
 
 akka.coordination.lease.ravendb {
-    #store-name = ""                          # a shared store; when set, urls, name and certificate-path are not used
-    urls = ["http://localhost:8080"]
-    name = "AkkaLeases"
-    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
     #heartbeat-timeout = 120s
     #heartbeat-interval = 12s                     # default: max(5s, heartbeat-timeout / 10)
     #lease-operation-timeout = 15s

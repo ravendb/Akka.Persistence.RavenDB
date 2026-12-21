@@ -25,7 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Akka.RavenDB.Common\Akka.RavenDb.Common.csproj" />
+    <ProjectReference Include="..\Akka.Persistence.RavenDB\Akka.Persistence.RavenDb.csproj" />
   </ItemGroup>
 
   <!-- The assembly is signed only on Windows (Directory.Build.props), so the friend reference needs the key only there -->
