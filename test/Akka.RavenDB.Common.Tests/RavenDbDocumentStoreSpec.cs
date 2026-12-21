@@ -1,0 +1,143 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Akka.Actor;
+using Akka.Actor.Setup;
+using Akka.Configuration;
+using Akka.Hosting;
+using Akka.RavenDb.Common.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Raven.Client.Documents;
+using Raven.Client.Http;
+
+namespace Akka.RavenDb.Common.Tests
+{
+    // A store connects on its first request, so these tests need no RavenDB server
+    public class RavenDbDocumentStoreSpec : IAsyncLifetime
+    {
+        private const string Url = "http://127.0.0.1:1";
+        private readonly List<ActorSystem> _systems = new();
+
+        [Fact]
+        public async Task Configured_store_should_be_created_once_and_disposed_on_termination()
+        {
+            var system = CreateSystem(StoreConfig("Akka"));
+            var shared = RavenDbDocumentStore.Get(system);
+
+            var store = shared.Store;
+
+            Assert.True(shared.IsConfigured);
+            Assert.Same(store, RavenDbDocumentStore.Get(system).Store);
+            Assert.Equal([Url], store.Urls);
+            Assert.Equal("Akka", store.Database);
+            Assert.Equal(LoadBalanceBehavior.UseSessionContext, store.Conventions.LoadBalanceBehavior);
+
+            await system.Terminate();
+            Assert.True(store.WasDisposed);
+        }
+
+        [Fact]
+        public async Task Application_store_should_be_shared_and_never_disposed()
+        {
+            using var appStore = new DocumentStore { Urls = [Url], Database = "App" };
+            appStore.Initialize();
+            var system = CreateSystem("", new RavenDbDocumentStoreSetup(appStore));
+
+            Assert.Same(appStore, RavenDbDocumentStore.Get(system).Store);
+
+            await system.Terminate();
+            Assert.False(appStore.WasDisposed);
+        }
+
+        [Fact]
+        public void Missing_store_should_fail_with_a_configuration_exception()
+        {
+            var shared = RavenDbDocumentStore.Get(CreateSystem(""));
+
+            Assert.False(shared.IsConfigured);
+            var ex = Assert.Throws<ConfigurationException>(() => shared.Store);
+            Assert.Equal("RavenDB has no shared document store: configure 'akka.ravendb' or pass the store in RavenDbDocumentStoreSetup", ex.Message);
+        }
+
+        [Fact]
+        public void Store_configured_twice_should_fail_with_a_configuration_exception()
+        {
+            using var appStore = new DocumentStore { Urls = [Url], Database = "App" };
+            var system = CreateSystem(StoreConfig("Akka"), new RavenDbDocumentStoreSetup(appStore));
+
+            var ex = Assert.Throws<ConfigurationException>(() => RavenDbDocumentStore.Get(system));
+            Assert.Equal("The shared RavenDB store is configured twice: in 'akka.ravendb' and in RavenDbDocumentStoreSetup", ex.Message);
+        }
+
+        [Theory]
+        [InlineData("akka.ravendb { name = \"Akka\" }", "RavenDB setting 'akka.ravendb.urls' must contain at least one URL")]
+        [InlineData("akka.ravendb { urls = [], name = \"Akka\" }", "RavenDB setting 'akka.ravendb.urls' must contain at least one URL")]
+        [InlineData("akka.ravendb { urls = [\"http://127.0.0.1:1\"] }", "RavenDB setting 'akka.ravendb.name' must be provided")]
+        [InlineData("akka.ravendb { urls = [\"http://127.0.0.1:1\"], name = \" \" }", "RavenDB setting 'akka.ravendb.name' must be provided")]
+        public void Invalid_connection_should_fail_with_a_configuration_exception(string config, string message)
+        {
+            var system = CreateSystem(config);
+
+            var ex = Assert.Throws<ConfigurationException>(() => RavenDbDocumentStore.Get(system));
+            Assert.Equal(message, ex.Message);
+        }
+
+        [Fact]
+        public void Certificate_should_be_loaded_from_the_certificate_path()
+        {
+            var certificatePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
+            try
+            {
+                using (var rsa = RSA.Create(2048))
+                {
+                    var request = new CertificateRequest("CN=shared-store-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+                    File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx));
+                }
+
+                var system = CreateSystem($$"""akka.ravendb { urls = ["https://127.0.0.1:1"], name = "Akka", certificate-path = "{{certificatePath.Replace("\\", "\\\\")}}" }""");
+
+                Assert.Equal("CN=shared-store-test", RavenDbDocumentStore.Get(system).Store.Certificate.Subject);
+            }
+            finally
+            {
+                File.Delete(certificatePath);
+            }
+        }
+
+        [Fact]
+        public void Hosting_should_write_the_connection()
+        {
+            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
+            builder.WithRavenDbStore([Url, "http://127.0.0.1:2"], "Akka", @"C:\certs\client.pfx");
+
+            var config = builder.Configuration.Value.GetConfig(RavenDbDocumentStore.ConfigPath);
+            Assert.Equal([Url, "http://127.0.0.1:2"], config.GetStringList("urls"));
+            Assert.Equal("Akka", config.GetString("name"));
+            Assert.Equal(@"C:\certs\client.pfx", config.GetString("certificate-path"));
+        }
+
+        [Fact]
+        public void Hosting_should_pass_the_application_store()
+        {
+            using var appStore = new DocumentStore { Urls = [Url], Database = "App" };
+            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
+            builder.WithRavenDbStore(appStore);
+
+            Assert.Same(appStore, Assert.Single(builder.Setups.OfType<RavenDbDocumentStoreSetup>()).Store);
+        }
+
+        private static string StoreConfig(string database) => $$"""akka.ravendb { urls = ["{{Url}}"], name = "{{database}}" }""";
+
+        private ActorSystem CreateSystem(string config, Setup? setup = null)
+        {
+            var bootstrap = BootstrapSetup.Create().WithConfig(ConfigurationFactory.ParseString(config));
+            var system = ActorSystem.Create("shared-store-spec", setup is null ? ActorSystemSetup.Create(bootstrap) : bootstrap.And(setup));
+            _systems.Add(system);
+            return system;
+        }
+
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        public Task DisposeAsync() => Task.WhenAll(_systems.Select(s => s.Terminate()));
+    }
+}

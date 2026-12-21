@@ -28,4 +28,8 @@
     <PackageReference Include="Raven.CodeAnalysis" PrivateAssets="All" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.RavenDB.Common\Akka.RavenDb.Common.csproj" />
+  </ItemGroup>
+
 </Project>

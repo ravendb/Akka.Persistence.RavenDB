@@ -3,7 +3,7 @@
     <PackageId>Akka.RavenDB.Common.Hosting</PackageId>
     <Product>Akka RavenDB Common Hosting</Product>
     <Title>Akka RavenDB Common Hosting</Title>
-    <Description>Akka.Hosting support for the shared RavenDB document stores of the Akka.NET RavenDB plugins</Description>
+    <Description>Akka.Hosting support for the shared RavenDB document store of the Akka.NET RavenDB plugins</Description>
 
     <OutputType>Library</OutputType>
     <TargetFramework>netstandard2.0</TargetFramework>

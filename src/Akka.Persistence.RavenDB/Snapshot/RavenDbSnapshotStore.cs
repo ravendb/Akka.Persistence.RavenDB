@@ -74,7 +74,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
                 // and would never be answered if it fails
                 case CheckSnapshotStoreHealth _:
                     Sender.Tell(new SnapshotStoreHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
-                        $"RavenDB snapshot store is still initializing database '{_configuration.Name}'")));
+                        $"RavenDB snapshot store is still initializing database '{_store.DatabaseName}'")));
                     break;
 
                 default:

@@ -46,7 +46,7 @@ namespace Akka.Coordination.RavenDb.Tests
                     heartbeat-interval = 1s
                 }
                 """)
-                .WithFallback(PersistenceConnection(store.Urls[0], store.Database))
+                .WithFallback(SharedConnection(store.Urls[0], store.Database))
                 .WithFallback(RavenDbLease.DefaultConfiguration);
 
             return ActorSystem.Create(SystemName, config);

@@ -2,6 +2,7 @@ using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -86,6 +87,29 @@ namespace Akka.Discovery.RavenDb.Tests
 
             var (_, second) = await LoadAsync(store);
             Assert.True(second > first, $"Expected {second:O} after {first:O}");
+        }
+
+        [Theory]
+        [InlineData(OptimisticConcurrencyMode.Writes)]
+        [InlineData(OptimisticConcurrencyMode.WritesAndReads)]
+        public async Task Put_should_work_on_a_store_with_optimistic_concurrency(OptimisticConcurrencyMode mode)
+        {
+            using var database = NewDatabase();
+            using var store = new DocumentStore
+            {
+                Urls = database.Urls,
+                Database = database.Database,
+                Conventions = { OptimisticConcurrencyMode = mode }
+            }.Initialize();
+
+            var client = CreateApi(store);
+            await client.PutAsync(CancellationToken.None);
+
+            // The second put overwrites the document
+            await client.PutAsync(CancellationToken.None);
+
+            var (stored, _) = await LoadAsync(store);
+            Assert.NotNull(stored);
         }
 
         [Fact]

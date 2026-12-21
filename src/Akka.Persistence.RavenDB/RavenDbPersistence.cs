@@ -2,11 +2,15 @@
 using Akka.Configuration;
 using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Journal.Types;
+using Akka.RavenDb.Common;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Conventions;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.Indexes;
+using Raven.Client.Documents.Session;
 using Raven.Client.Exceptions;
 using Raven.Client.Exceptions.Database;
+using Raven.Client.Http;
 using Raven.Client.ServerWide.Commands;
 using Raven.Client.ServerWide.Operations;
 using Sparrow.Json;
@@ -19,28 +23,72 @@ namespace Akka.Persistence.RavenDb
         public DocumentStore Instance => _instance.Value;
         private readonly Lazy<DocumentStore> _instance;
 
-        // False for the store of the actor system, which is disposed when the actor system terminates
+        // False for the shared store, which RavenDbDocumentStore or the application disposes
         private readonly bool _ownsStore = true;
+
+        internal readonly string DatabaseName;
 
         public RavenDbStore(RavenDbConfiguration configuration)
         {
             Configuration = configuration;
+            DatabaseName = configuration.Name;
             _instance = new Lazy<DocumentStore>(() => CreateStore(Configuration));
         }
 
         /// <summary>
-        /// Uses the store of the actor system (<see cref="RavenDbPersistence.Store"/>) when the connection settings are the journal's, or else creates its own store.
+        /// Uses the shared store of the actor system (<see cref="RavenDbDocumentStore"/>) when the plugin configures no connection
+        /// of its own (neither <c>urls</c> nor <c>name</c>), or the same connection as the shared store; otherwise creates its own store.
         /// </summary>
+        /// <exception cref="ConfigurationException">When the shared store cannot be used by the persistence plugin.</exception>
         public RavenDbStore(RavenDbConfiguration configuration, ActorSystem system) : this(configuration)
         {
-            var persistence = RavenDbPersistence.Get(system);
-
-            // Backward compatibility: a plugin configured with another connection than the journal's keeps its own store
-            if (configuration.HasSameConnectionAs(persistence.JournalConfiguration) == false)
+            var shared = RavenDbDocumentStore.Get(system);
+            if (shared.IsConfigured == false)
                 return;
 
+            var store = shared.Store;
+
+            if (configuration.SetsConnection)
+            {
+                // Backward compatibility: a plugin with its own urls and name keeps its own store, unless they are the shared store's
+                if (configuration.HasSameConnectionAs(store) == false)
+                    return;
+            }
+            else if (configuration.HasSameConventionsAs(store) == false)
+            {
+                throw new ConfigurationException(
+                    "The http-version, disable-tcp-compression and ModifyDocumentConventions of a RavenDB persistence plugin apply only to its own store: set its urls and name");
+            }
+
+            CheckSharedStore(store);
             _ownsStore = false;
-            _instance = new Lazy<DocumentStore>(() => persistence.Store);
+            DatabaseName = store.Database;
+            _instance = new Lazy<DocumentStore>(() => store);
+        }
+
+        private static readonly Type[] StoredTypes = [typeof(Journal.Types.Event), typeof(EventMetadata), typeof(UniqueActor), typeof(Snapshot.Types.Snapshot)];
+
+        private static void CheckSharedStore(DocumentStore store)
+        {
+            if (string.IsNullOrWhiteSpace(store.Database))
+                throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
+
+            // The journal pins the requests of each persistence id to one node with SessionInfo.SetContext, which works only with this behavior
+            if (store.Conventions.LoadBalanceBehavior != LoadBalanceBehavior.UseSessionContext)
+                throw new ConfigurationException(
+                    $"The shared RavenDB store must use {nameof(LoadBalanceBehavior)}.{nameof(LoadBalanceBehavior.UseSessionContext)} to be used by the persistence plugin");
+
+            // The journal writes in cluster-wide transactions, which do not support optimistic concurrency
+            if (store.Conventions.OptimisticConcurrencyMode != OptimisticConcurrencyMode.None)
+                throw new ConfigurationException("The shared RavenDB store must not use optimistic concurrency to be used by the persistence plugin");
+
+            // The document IDs and indexes of the plugin are built from the collection names, so other names would hide the stored data
+            foreach (var type in StoredTypes)
+            {
+                if (store.Conventions.FindCollectionName(type) != DocumentConventions.DefaultGetCollectionName(type))
+                    throw new ConfigurationException(
+                        $"The shared RavenDB store must use the default collection name for {type.Name} to be used by the persistence plugin");
+            }
         }
 
         internal static DocumentStore CreateStore(RavenDbConfiguration configuration)
@@ -98,17 +146,17 @@ namespace Akka.Persistence.RavenDb
                 try
                 {
                     var record =
-                        await Instance.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(Configuration.Name),
+                        await Instance.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(DatabaseName),
                             token: cts.Token).ConfigureAwait(false);
                     if (record != null)
                         return new Status.Success(NotUsed.Instance);
 
                     var res = await Instance.Maintenance.Server.SendAsync(new CreateDatabaseOperation(builder =>
-                        builder.Regular(Configuration.Name).WithReplicationFactor(1)), cts.Token).ConfigureAwait(false);
+                        builder.Regular(DatabaseName).WithReplicationFactor(1)), cts.Token).ConfigureAwait(false);
 
                     using (var context = JsonOperationContext.ShortTermSingleUse())
                     {
-                        await Instance.GetRequestExecutor(Configuration.Name)
+                        await Instance.GetRequestExecutor(DatabaseName)
                             .ExecuteAsync(new WaitForRaftIndexCommand(res.RaftCommandIndex), context, token: cts.Token).ConfigureAwait(false);
                     }
 
@@ -158,7 +206,7 @@ namespace Akka.Persistence.RavenDb
                 try
                 {
                     var db = await Instance.Maintenance.Server.SendAsync(
-                        new GetDatabaseRecordOperation(Configuration.Name), cts.Token).ConfigureAwait(false);
+                        new GetDatabaseRecordOperation(DatabaseName), cts.Token).ConfigureAwait(false);
                     if (db != null)
                     {
                         var res1 = await Instance.Maintenance.SendAsync(new GetIndexNamesOperation(0, int.MaxValue),
@@ -203,12 +251,12 @@ namespace Akka.Persistence.RavenDb
         try
         {
             await Instance.Maintenance.SendAsync(new GetStatisticsOperation(), cts.Token).ConfigureAwait(false);
-            return new PersistenceHealthCheckResult(circuitBreakerResult.Status, $"RavenDB database '{Configuration.Name}' is available", Data: circuitBreakerResult.Data);
+            return new PersistenceHealthCheckResult(circuitBreakerResult.Status, $"RavenDB database '{DatabaseName}' is available", Data: circuitBreakerResult.Data);
         }
         catch (Exception e)
         {
             return new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
-                $"RavenDB database '{Configuration.Name}' is unavailable", e, circuitBreakerResult.Data);
+                $"RavenDB database '{DatabaseName}' is unavailable", e, circuitBreakerResult.Data);
         }
     }
 
@@ -246,14 +294,6 @@ namespace Akka.Persistence.RavenDb
 
         public readonly Akka.Serialization.Serialization Serialization;
 
-        private readonly Lazy<DocumentStore> _store;
-
-        /// <summary>
-        /// The document store of the actor system, created on first use from the journal's connection settings and disposed when the actor system terminates.
-        /// The journal, the snapshot store and the read journal use it when their connection settings are the journal's.
-        /// </summary>
-        public DocumentStore Store => _store.Value;
-
         public RavenDbPersistence(ExtendedActorSystem system)
         {
             if (system == null)
@@ -268,13 +308,6 @@ namespace Akka.Persistence.RavenDb
             QueryConfiguration = new RavenDbQueryConfiguration(queryConfig);
 
             Serialization = system.Serialization;
-
-            _store = new Lazy<DocumentStore>(() => RavenDbStore.CreateStore(JournalConfiguration));
-            system.RegisterOnTermination(() =>
-            {
-                if (_store.IsValueCreated)
-                    _store.Value.Dispose();
-            });
         }
 
         public static RavenDbPersistence Get(ActorSystem system)

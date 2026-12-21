@@ -1,0 +1,50 @@
+using System.Text;
+using Akka.Hosting;
+using Raven.Client.Documents;
+
+namespace Akka.RavenDb.Common.Hosting
+{
+    /// <summary>
+    /// Akka.Hosting extensions of the shared RavenDB document store (<see cref="RavenDbDocumentStore"/>).
+    /// </summary>
+    public static class RavenDbDocumentStoreHostingExtensions
+    {
+        /// <summary>
+        /// Configures the shared store, which is created on first use and disposed when the actor system terminates.
+        /// </summary>
+        /// <param name="builder">The builder instance being configured.</param>
+        /// <param name="urls">URLs of the RavenDB cluster.</param>
+        /// <param name="databaseName">Name of the database.</param>
+        /// <param name="certificatePath">Path of the client certificate, or <c>null</c> when the database is not secured.
+        /// The password is read from the <c>RAVEN_CERTIFICATE_PASSWORD</c> environment variable.</param>
+        /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
+        public static AkkaConfigurationBuilder WithRavenDbStore(this AkkaConfigurationBuilder builder, string[] urls, string databaseName, string? certificatePath = null)
+        {
+            if (urls is null)
+                throw new ArgumentNullException(nameof(urls));
+
+            if (databaseName is null)
+                throw new ArgumentNullException(nameof(databaseName));
+
+            var hocon = new StringBuilder()
+                .AppendLine($"{RavenDbDocumentStore.ConfigPath} {{")
+                .AppendLine($"urls = [{string.Join(",", urls.Select(url => url.ToHocon()))}]")
+                .AppendLine($"name = {databaseName.ToHocon()}");
+            if (string.IsNullOrWhiteSpace(certificatePath) == false)
+                hocon.AppendLine($"certificate-path = {certificatePath.ToHocon()}");
+            hocon.AppendLine("}");
+
+            return builder.AddHocon(hocon.ToString(), HoconAddMode.Prepend);
+        }
+
+        /// <summary>
+        /// Shares a store that the application created. The application initializes the store and disposes it after
+        /// the actor system terminates; the plugins never dispose it.
+        /// </summary>
+        /// <param name="builder">The builder instance being configured.</param>
+        /// <param name="store">The initialized store.</param>
+        /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
+        public static AkkaConfigurationBuilder WithRavenDbStore(this AkkaConfigurationBuilder builder, DocumentStore store)
+            => builder.AddSetup(new RavenDbDocumentStoreSetup(store));
+    }
+}

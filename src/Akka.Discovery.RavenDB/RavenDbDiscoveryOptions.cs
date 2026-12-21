@@ -11,7 +11,7 @@ namespace Akka.Discovery.RavenDb
     /// Akka.Hosting options of the RavenDB service discovery. Pass it to
     /// <see cref="RavenDbDiscoveryHostingExtensions.WithRavenDbDiscovery(AkkaConfigurationBuilder, RavenDbDiscoveryOptions)"/>.
     /// Unset values keep the defaults of the <c>akka.discovery.ravendb</c> section.
-    /// The discovery uses the connection of the RavenDB persistence plugin.
+    /// The discovery uses the shared RavenDB document store (<c>akka.ravendb</c>).
     /// </summary>
     public sealed class RavenDbDiscoveryOptions : IDiscoveryOptions
     {

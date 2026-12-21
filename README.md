@@ -206,9 +206,8 @@ When the owner releases the lease, the value is deleted and another node can tak
 without releasing it, RavenDB deletes the value after it expires, so another node can take the lease after `heartbeat-timeout`
 plus up to the server's compare-exchange expiration interval (`Cluster.CompareExchangeExpiredDeleteFrequencyInSec`, 60 seconds by default).
 
-The lease uses the database and the document store of the persistence plugin: the connection configured in
-`akka.persistence.journal.ravendb` (for example with `WithRavenDbPersistence`). The persistence plugin must be configured,
-even when the actor system uses no other part of it.
+The lease uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
+(for example with `WithRavenDbStore`).
 
 Requirements:
   * The database must exist; the lease does not create it.
@@ -222,7 +221,7 @@ With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplem
 var leaseOptions = new RavenDbLeaseOption();
 
 builder
-    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage")
+    .WithRavenDbStore(new[] { "http://localhost:8080" }, "AkkaStorage")
     .WithRavenDbLease(leaseOptions)
     .WithSingleton<MySingletonKey>("my-singleton", Props.Create<MySingleton>(), new ClusterSingletonOptions
     {
@@ -230,7 +229,7 @@ builder
     });
 ```
 
-With _HOCON_, configure the persistence plugin, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a fallback:
+With _HOCON_, configure the shared store, set `use-lease` and add `RavenDbLease.DefaultConfiguration` as a fallback:
 
 ```hocon
 akka.cluster.singleton.use-lease = "akka.coordination.lease.ravendb"
@@ -252,9 +251,8 @@ and writes it again every `ttl-heartbeat-interval`. Each write sets the document
 and a lookup returns the nodes whose document has not expired. A node that shuts down gracefully deletes its document;
 a node that stops unexpectedly is no longer found `ttl` after its last write.
 
-The discovery uses the database and the document store of the persistence plugin: the connection configured in
-`akka.persistence.journal.ravendb` (for example with `WithRavenDbPersistence`). The persistence plugin must be configured,
-even when the actor system uses no other part of it.
+The discovery uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
+(for example with `WithRavenDbStore`).
 
 Requirements:
   * The database must exist; discovery does not create it.
@@ -269,12 +267,12 @@ With _Akka.Hosting_, add the discovery method and Cluster Bootstrap with the sam
 
 ```csharp
 builder
-    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage")
+    .WithRavenDbStore(new[] { "http://localhost:8080" }, "AkkaStorage")
     .WithRavenDbDiscovery(options => options.ServiceName = "my-service")
     .WithClusterBootstrap(options => options.ContactPointDiscovery.ServiceName = "my-service");
 ```
 
-With _HOCON_, configure the persistence plugin, set the discovery method and add `RavenDbDiscoverySettings.DefaultConfiguration` as a fallback:
+With _HOCON_, configure the shared store, set the discovery method and add `RavenDbDiscoverySettings.DefaultConfiguration` as a fallback:
 
 ```hocon
 akka.discovery.method = ravendb
@@ -292,52 +290,42 @@ akka.discovery.ravendb {
 akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
 ```
 
-## Shared document stores
+## Shared document store
 
-The `Akka.RavenDB.Common` package keeps RavenDB document stores that the plugins of an actor system can share, so that
-plugins connected to the same database use one store and one connection pool.
-
-Stores have names; the store named `default` is the default store. A store comes from one of two places:
-  * The `akka.ravendb.stores.<name>` configuration section. The store is created on first use, with the RavenDB default conventions
-    and `LoadBalanceBehavior.UseSessionContext`, and disposed when the actor system terminates. Names with the same connection
-    (URLs, database and certificate) share one store, unless their conventions are changed.
+The `Akka.RavenDB.Common` package holds one RavenDB document store per actor system, which the persistence plugin, the lease
+and the discovery share, so that they use one database and one connection pool. The store comes from one of two places:
+  * The `akka.ravendb` configuration section. The store is created on first use, with the RavenDB default conventions and
+    `LoadBalanceBehavior.UseSessionContext`, and disposed when the actor system terminates.
   * A store that the application creates and passes in. The application initializes it and disposes it after the actor system
-    terminates; the plugins never dispose it.
+    terminates; the plugins never dispose it. The persistence plugin requires it to use `LoadBalanceBehavior.UseSessionContext`,
+    no optimistic concurrency and the default collection names.
 
-A store name may contain only letters, digits, `-` and `_`, and may be defined in only one of these places.
+The lease and the discovery always use the shared store. The journal and the snapshot store use it when their section sets
+neither `urls` nor `name`, or when their connection (URLs, database, certificate, `http-version` and `disable-tcp-compression`,
+without `ModifyDocumentConventions`) is the connection of the shared store. Otherwise each of them creates its own store, and without
+`urls` and `name` connects to `http://localhost:8080` and the `AkkaStorage` database.
 
 With _Akka.Hosting_ (package `Akka.RavenDB.Common.Hosting`):
 
 ```csharp
 builder
-    .WithRavenDbStore(new[] { "http://localhost:8080" }, "Akka")                   // the default store
-    .WithRavenDbStore("analytics", new[] { "http://localhost:8080" }, "Analytics",
-        configureConventions: conventions => conventions.MaxNumberOfRequestsPerSession = 50)
-    .WithRavenDbStore("external", documentStore);                                  // created by the application
+    .WithRavenDbStore(new[] { "http://localhost:8080" }, "AkkaStorage")         // or .WithRavenDbStore(documentStore)
+    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage");  // the same connection: uses the shared store
 ```
 
 With _HOCON_:
 
 ```hocon
-akka.ravendb.stores {
-    default {
-        urls = ["http://localhost:8080"]
-        name = "Akka"
-        #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
-    }
-    analytics {
-        urls = ["http://localhost:8080"]
-        name = "Analytics"
-    }
+akka.ravendb {
+    urls = ["http://localhost:8080"]
+    name = "AkkaStorage"
+    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
 }
 ```
 
-A store created by the application, and conventions for a configured store, are passed in code with `RavenDbStoresSetup`:
+A store created by the application is passed in code with `RavenDbDocumentStoreSetup`:
 
 ```csharp
-var setup = BootstrapSetup.Create().WithConfig(config)
-    .And(new RavenDbStoresSetup()
-        .AddStore("external", documentStore)
-        .ConfigureConventions("analytics", conventions => conventions.MaxNumberOfRequestsPerSession = 50));
+var setup = BootstrapSetup.Create().WithConfig(config).And(new RavenDbDocumentStoreSetup(documentStore));
 var system = ActorSystem.Create("my-system", setup);
 ```

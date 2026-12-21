@@ -3,8 +3,7 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Event;
-using Akka.Persistence.RavenDb;
-using Akka.Persistence.RavenDb.Journal;
+using Akka.RavenDb.Common;
 
 namespace Akka.Discovery.RavenDb
 {
@@ -14,7 +13,7 @@ namespace Akka.Discovery.RavenDb
     /// <summary>
     /// Service discovery on RavenDB: each node writes its own document every <c>ttl-heartbeat-interval</c>, with
     /// <c>@expires</c> = now + <c>ttl</c>, and a lookup returns the nodes of the service whose document has not expired.
-    /// The documents are in the database of the RavenDB persistence plugin, written through its document store (<see cref="RavenDbPersistence.Store"/>).
+    /// The documents are written through the shared RavenDB document store of the actor system (<see cref="RavenDbDocumentStore"/>).
     /// Akka.NET creates it from the <c>class</c> setting of the discovery method (by default <c>akka.discovery.ravendb</c>).
     /// Creating it never waits for RavenDB, so an unreachable server does not fail the actor system: a failed write is
     /// tried again at the next heartbeat, and a failed lookup returns no targets.
@@ -43,21 +42,12 @@ namespace Akka.Discovery.RavenDb
         {
         }
 
-        // The api is given by tests; otherwise it is created on the store of the persistence plugin
+        // The api is given by tests; otherwise it is created on the shared store
         internal RavenDbServiceDiscovery(ExtendedActorSystem system, Config config, IRavenDbDiscoveryApi? api)
         {
             _log = Logging.GetLogger(system, typeof(RavenDbServiceDiscovery));
             _settings = RavenDbDiscoverySettings.Create(system.Settings.Config, config);
-            if (api is null)
-            {
-                if (system.Settings.Config.HasPath(RavenDbJournalConfiguration.Identifier) == false)
-                    throw new ConfigurationException(
-                        $"RavenDB discovery uses the connection of the RavenDB persistence plugin: configure '{RavenDbJournalConfiguration.Identifier}'");
-
-                api = new RavenDbDiscoveryApi(RavenDbPersistence.Get(system).Store, _settings);
-            }
-
-            _api = api;
+            _api = api ?? new RavenDbDiscoveryApi(RavenDbDocumentStore.Get(system).Store, _settings);
 
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
 

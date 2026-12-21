@@ -1,7 +1,7 @@
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
-using Akka.Persistence.RavenDb;
+using Akka.RavenDb.Common;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 using Raven.Client.ServerWide.Operations;
@@ -22,7 +22,7 @@ namespace Akka.Coordination.RavenDb.Tests
                     {{settings}}
                 }
                 """)
-                .WithFallback(PersistenceConnection(url, database))
+                .WithFallback(SharedConnection(url, database))
                 .WithFallback(RavenDbLease.DefaultConfiguration);
 
             return ActorSystem.Create("lease-spec", config);
@@ -156,7 +156,7 @@ namespace Akka.Coordination.RavenDb.Tests
             var lease = GetLease(system, "owner-1");
             var lost = false;
             Assert.True(await lease.Acquire(_ => Volatile.Write(ref lost, true)));
-            var requests = RavenDbPersistence.Get(system).Store.GetRequestExecutor();
+            var requests = RavenDbDocumentStore.Get(system).Store.GetRequestExecutor();
 
             Assert.True(await lease.Release());
             var afterRelease = requests.NumberOfServerRequests;
@@ -483,28 +483,28 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Lease_should_use_the_store_of_the_persistence_plugin()
+        public async Task Lease_should_use_the_shared_store()
         {
             using var store = NewDatabase();
             using var system = CreateSystem(store);
-            var persistenceStore = RavenDbPersistence.Get(system).Store;
+            var sharedStore = RavenDbDocumentStore.Get(system).Store;
 
             // The first request also fetches the topology, so count from after it
-            await persistenceStore.Maintenance.SendAsync(new GetStatisticsOperation());
-            var requests = persistenceStore.GetRequestExecutor().NumberOfServerRequests;
+            await sharedStore.Maintenance.SendAsync(new GetStatisticsOperation());
+            var requests = sharedStore.GetRequestExecutor().NumberOfServerRequests;
 
             Assert.True(await GetLease(system, "owner-1").Acquire());
 
-            Assert.True(persistenceStore.GetRequestExecutor().NumberOfServerRequests > requests);
+            Assert.True(sharedStore.GetRequestExecutor().NumberOfServerRequests > requests);
         }
 
         [Fact]
-        public void Lease_should_not_be_created_without_the_connection_of_the_persistence_plugin()
+        public void Lease_should_not_be_created_without_a_shared_store()
         {
             using var system = ActorSystem.Create("lease-spec", RavenDbLease.DefaultConfiguration);
 
             var e = Assert.ThrowsAny<Exception>(() => GetLease(system, "owner-1"));
-            Assert.Contains("RavenDB lease uses the connection of the RavenDB persistence plugin: configure 'akka.persistence.journal.ravendb'", e.ToString());
+            Assert.Contains("RavenDB has no shared document store: configure 'akka.ravendb' or pass the store in RavenDbDocumentStoreSetup", e.ToString());
         }
     }
 }

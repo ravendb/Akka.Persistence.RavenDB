@@ -1,6 +1,6 @@
 using Akka.Actor;
 using Akka.Hosting;
-using Akka.Persistence.RavenDb.Hosting;
+using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -105,7 +105,7 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             using var host = new HostBuilder()
                 .ConfigureServices(services => services.AddAkka("hosting-discovery-spec", builder => builder
-                    .WithRavenDbPersistence(store.Urls, store.Database)
+                    .WithRavenDbStore(store.Urls, store.Database)
                     .WithRavenDbDiscovery(new RavenDbDiscoveryOptions
                     {
                         ConfigPath = configPath,
