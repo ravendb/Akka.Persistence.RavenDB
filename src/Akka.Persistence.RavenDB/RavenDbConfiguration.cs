@@ -16,12 +16,12 @@ namespace Akka.Persistence.RavenDb
         private const string DefaultName = "AkkaStorage";
 
         /// <summary>
-        /// The database of the plugin's own store; a plugin that uses the shared store (<see cref="RavenDbDocumentStore"/>) works on the shared store's database.
+        /// The database of the plugin; a plugin whose section sets neither <c>urls</c> nor <c>name</c> works on the database of the shared store (<see cref="RavenDbDocumentStore"/>).
         /// </summary>
         public readonly string Name;
 
         /// <summary>
-        /// The URLs of the plugin's own store; a plugin that uses the shared store (<see cref="RavenDbDocumentStore"/>) connects to the shared store's URLs.
+        /// The URLs of the plugin; a plugin whose section sets neither <c>urls</c> nor <c>name</c> connects through the shared store (<see cref="RavenDbDocumentStore"/>).
         /// </summary>
         public readonly string[] Urls;
         public readonly string CertificatePath;
@@ -81,13 +81,18 @@ namespace Akka.Persistence.RavenDb
 
         protected abstract RavenDbSetup GetSetup(ActorSystem system);
 
-        // True when the store is the one this plugin would create
-        internal bool HasSameConnectionAs(DocumentStore store)
+        // True when the store connects as this plugin would: same servers, certificate and conventions, any database
+        internal bool IsOnServerOf(DocumentStore store)
         {
-            return Urls.SequenceEqual(store.Urls) &&
-                   string.Equals(Name, store.Database, StringComparison.OrdinalIgnoreCase) &&
+            return HasSameUrlsAs(store) &&
                    Certificate?.Thumbprint == store.Certificate?.Thumbprint &&
                    HasSameConventionsAs(store);
+        }
+
+        // The client trims a trailing slash from the store URLs; their order and case do not matter
+        private bool HasSameUrlsAs(DocumentStore store)
+        {
+            return new HashSet<string>(Urls.Select(url => url.TrimEnd('/')), StringComparer.OrdinalIgnoreCase).SetEquals(store.Urls);
         }
 
         internal bool HasSameConventionsAs(DocumentStore store)

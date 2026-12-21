@@ -105,7 +105,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
             // TODO: add API to scan backwards !!
             // or create an index
 
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(persistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -133,7 +133,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
 
         protected override async Task SaveAsync(SnapshotMetadata metadata, object snapshot, CancellationToken cancellationToken)
         {
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(metadata.PersistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -156,7 +156,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
         protected override async Task DeleteAsync(SnapshotMetadata metadata, CancellationToken cancellationToken)
         {
             var id = GetSnapshotId(metadata);
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(metadata.PersistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -172,7 +172,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
         protected override async Task DeleteAsync(string persistenceId, SnapshotSelectionCriteria criteria, CancellationToken cancellationToken)
         {
             //TODO delete by prefix (upto)
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             using var readCts = _store.GetReadCancellationTokenSource(timeout: null, cancellationToken);
             session.Advanced.SessionInfo.SetContext(persistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);

@@ -293,24 +293,28 @@ akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-ser
 ## Shared document store
 
 The `Akka.RavenDB.Common` package holds one RavenDB document store per actor system, which the persistence plugin, the lease
-and the discovery share, so that they use one database and one connection pool. The store comes from one of two places:
+and the discovery share, so that they use one connection pool. The store comes from one of two places:
   * The `akka.ravendb` configuration section. The store is created on first use, with the RavenDB default conventions and
     `LoadBalanceBehavior.UseSessionContext`, and disposed when the actor system terminates.
   * A store that the application creates and passes in. The application initializes it and disposes it after the actor system
     terminates; the plugins never dispose it. The persistence plugin requires it to use `LoadBalanceBehavior.UseSessionContext`,
     no optimistic concurrency and the default collection names.
 
-The lease and the discovery always use the shared store. The journal and the snapshot store use it when their section sets
-neither `urls` nor `name`, or when their connection (URLs, database, certificate, `http-version` and `disable-tcp-compression`,
-without `ModifyDocumentConventions`) is the connection of the shared store. Otherwise each of them creates its own store, and without
-`urls` and `name` connects to `http://localhost:8080` and the `AkkaStorage` database.
+The lease and the discovery always use the shared store and its database. The journal and the snapshot store use the shared store:
+  * with the database of the shared store, when their section sets neither `urls` nor `name`;
+  * with their own database, when their URLs (`http://localhost:8080` when only `name` is set), certificate, `http-version` and
+    `disable-tcp-compression` are those of the shared store, they set no `ModifyDocumentConventions`, and the shared store meets the
+    requirements above. URLs are compared regardless of order, case and a trailing slash.
+
+Otherwise each of them creates its own store, as in previous versions, and without `urls` and `name` connects to
+`http://localhost:8080` and the `AkkaStorage` database.
 
 With _Akka.Hosting_ (package `Akka.RavenDB.Common.Hosting`):
 
 ```csharp
 builder
-    .WithRavenDbStore(new[] { "http://localhost:8080" }, "AkkaStorage")         // or .WithRavenDbStore(documentStore)
-    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage");  // the same connection: uses the shared store
+    .WithRavenDbStore(new[] { "http://localhost:8080" }, "Cluster")         // or .WithRavenDbStore(documentStore)
+    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "Events");  // the same server: the shared store with the Events database
 ```
 
 With _HOCON_:

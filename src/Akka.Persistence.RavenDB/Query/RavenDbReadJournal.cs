@@ -64,7 +64,7 @@ namespace Akka.Persistence.RavenDb.Query
             {
                 try
                 {
-                    using var session = _store.Instance.OpenAsyncSession();
+                    using var session = _store.OpenAsyncSession();
                     using var cts = _store.GetReadCancellationTokenSource();
                     await using var results = await session.Advanced.StreamAsync(session.Query<UniqueActor>(), cts.Token).ConfigureAwait(false);
                     while (await results.MoveNextAsync().ConfigureAwait(false))
@@ -100,7 +100,7 @@ namespace Akka.Persistence.RavenDb.Query
             {
                 try
                 {
-                    using var session = _store.Instance.OpenAsyncSession();
+                    using var session = _store.OpenAsyncSession();
                     using var cts = _store.GetReadCancellationTokenSource();
                     session.Advanced.SessionInfo.SetContext(persistenceId);
 
@@ -147,7 +147,7 @@ namespace Akka.Persistence.RavenDb.Query
             {
                 try
                 {
-                    using var session = _store.Instance.OpenAsyncSession();
+                    using var session = _store.OpenAsyncSession();
                     session.Advanced.SessionInfo.SetContext(tag);
 
                     var cvOffset = ChangeVectorOffset.Convert(offset);
@@ -191,7 +191,7 @@ namespace Akka.Persistence.RavenDb.Query
             {
                 try
                 {
-                    using var session = _store.Instance.OpenAsyncSession();
+                    using var session = _store.OpenAsyncSession();
                     var cvOffset = ChangeVectorOffset.Convert(offset);
                     var q = session.Advanced.AsyncDocumentQuery<Journal.Types.Event>(indexName: nameof(EventsByTagAndChangeVector));
                     q = cvOffset.ApplyOffset(q);

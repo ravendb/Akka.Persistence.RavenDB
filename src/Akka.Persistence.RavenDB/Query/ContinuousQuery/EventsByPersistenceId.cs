@@ -26,7 +26,7 @@ public class EventsByPersistenceId : ContinuousQuery<DocumentChange>
 
     protected override async Task QueryAsync()
     {
-        using var session = Ravendb.Store.Instance.OpenAsyncSession();
+        using var session = Ravendb.Store.OpenAsyncSession();
         session.Advanced.SessionInfo.SetContext(_persistenceId);
 
         using var cts = Ravendb.Store.GetReadCancellationTokenSource();

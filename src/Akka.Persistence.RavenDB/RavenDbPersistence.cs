@@ -37,7 +37,7 @@ namespace Akka.Persistence.RavenDb
 
         /// <summary>
         /// Uses the shared store of the actor system (<see cref="RavenDbDocumentStore"/>) when the plugin configures no connection
-        /// of its own (neither <c>urls</c> nor <c>name</c>), or the same connection as the shared store; otherwise creates its own store.
+        /// of its own (neither <c>urls</c> nor <c>name</c>), or its own database on the server of the shared store; otherwise creates its own store.
         /// </summary>
         /// <exception cref="ConfigurationException">When the shared store cannot be used by the persistence plugin.</exception>
         public RavenDbStore(RavenDbConfiguration configuration, ActorSystem system) : this(configuration)
@@ -50,45 +50,50 @@ namespace Akka.Persistence.RavenDb
 
             if (configuration.SetsConnection)
             {
-                // Backward compatibility: a plugin with its own urls and name keeps its own store, unless they are the shared store's
-                if (configuration.HasSameConnectionAs(store) == false)
+                // Backward compatibility: a plugin with its own urls and name keeps its own store when it cannot use the shared one
+                if (configuration.IsOnServerOf(store) == false || GetSharedStoreError(store) != null)
                     return;
             }
-            else if (configuration.HasSameConventionsAs(store) == false)
+            else
             {
-                throw new ConfigurationException(
-                    "The http-version, disable-tcp-compression and ModifyDocumentConventions of a RavenDB persistence plugin apply only to its own store: set its urls and name");
+                if (configuration.HasSameConventionsAs(store) == false)
+                    throw new ConfigurationException(
+                        "The http-version, disable-tcp-compression and ModifyDocumentConventions of a RavenDB persistence plugin apply only to its own store: set its urls and name");
+
+                if (string.IsNullOrWhiteSpace(store.Database))
+                    throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
+
+                var error = GetSharedStoreError(store);
+                if (error != null)
+                    throw new ConfigurationException(error);
+
+                DatabaseName = store.Database;
             }
 
-            CheckSharedStore(store);
             _ownsStore = false;
-            DatabaseName = store.Database;
             _instance = new Lazy<DocumentStore>(() => store);
         }
 
         private static readonly Type[] StoredTypes = [typeof(Journal.Types.Event), typeof(EventMetadata), typeof(UniqueActor), typeof(Snapshot.Types.Snapshot)];
 
-        private static void CheckSharedStore(DocumentStore store)
+        private static string? GetSharedStoreError(DocumentStore store)
         {
-            if (string.IsNullOrWhiteSpace(store.Database))
-                throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
-
             // The journal pins the requests of each persistence id to one node with SessionInfo.SetContext, which works only with this behavior
             if (store.Conventions.LoadBalanceBehavior != LoadBalanceBehavior.UseSessionContext)
-                throw new ConfigurationException(
-                    $"The shared RavenDB store must use {nameof(LoadBalanceBehavior)}.{nameof(LoadBalanceBehavior.UseSessionContext)} to be used by the persistence plugin");
+                return $"The shared RavenDB store must use {nameof(LoadBalanceBehavior)}.{nameof(LoadBalanceBehavior.UseSessionContext)} to be used by the persistence plugin";
 
             // The journal writes in cluster-wide transactions, which do not support optimistic concurrency
             if (store.Conventions.OptimisticConcurrencyMode != OptimisticConcurrencyMode.None)
-                throw new ConfigurationException("The shared RavenDB store must not use optimistic concurrency to be used by the persistence plugin");
+                return "The shared RavenDB store must not use optimistic concurrency to be used by the persistence plugin";
 
             // The document IDs and indexes of the plugin are built from the collection names, so other names would hide the stored data
             foreach (var type in StoredTypes)
             {
                 if (store.Conventions.FindCollectionName(type) != DocumentConventions.DefaultGetCollectionName(type))
-                    throw new ConfigurationException(
-                        $"The shared RavenDB store must use the default collection name for {type.Name} to be used by the persistence plugin");
+                    return $"The shared RavenDB store must use the default collection name for {type.Name} to be used by the persistence plugin";
             }
+
+            return null;
         }
 
         internal static DocumentStore CreateStore(RavenDbConfiguration configuration)
@@ -105,6 +110,9 @@ namespace Akka.Persistence.RavenDb
 
             return store;
         }
+
+        // The store may be the shared store, whose default database is not the plugin's
+        internal IAsyncDocumentSession OpenAsyncSession() => Instance.OpenAsyncSession(DatabaseName);
 
         private readonly CancellationTokenSource _stopTokenSource = new CancellationTokenSource();
 
@@ -209,7 +217,7 @@ namespace Akka.Persistence.RavenDb
                         new GetDatabaseRecordOperation(DatabaseName), cts.Token).ConfigureAwait(false);
                     if (db != null)
                     {
-                        var res1 = await Instance.Maintenance.SendAsync(new GetIndexNamesOperation(0, int.MaxValue),
+                        var res1 = await Instance.Maintenance.ForDatabase(DatabaseName).SendAsync(new GetIndexNamesOperation(0, int.MaxValue),
                             cts.Token).ConfigureAwait(false);
                         if (res1.Contains(nameof(EventsByTagAndChangeVector)) &&
                             res1.Contains(nameof(ActorsByChangeVector)))
@@ -217,8 +225,8 @@ namespace Akka.Persistence.RavenDb
                             return new Status.Success(NotUsed.Instance);
                         }
 
-                        await new EventsByTagAndChangeVector().ExecuteAsync(Instance, token: cts.Token).ConfigureAwait(false);
-                        await new ActorsByChangeVector().ExecuteAsync(Instance, token: cts.Token).ConfigureAwait(false);
+                        await new EventsByTagAndChangeVector().ExecuteAsync(Instance, database: DatabaseName, token: cts.Token).ConfigureAwait(false);
+                        await new ActorsByChangeVector().ExecuteAsync(Instance, database: DatabaseName, token: cts.Token).ConfigureAwait(false);
 
                         return new Status.Success(NotUsed.Instance);
                     }
@@ -250,7 +258,7 @@ namespace Akka.Persistence.RavenDb
         using var cts = GetReadCancellationTokenSource(Configuration.HealthCheckTimeout, cancellationToken);
         try
         {
-            await Instance.Maintenance.SendAsync(new GetStatisticsOperation(), cts.Token).ConfigureAwait(false);
+            await Instance.Maintenance.ForDatabase(DatabaseName).SendAsync(new GetStatisticsOperation(), cts.Token).ConfigureAwait(false);
             return new PersistenceHealthCheckResult(circuitBreakerResult.Status, $"RavenDB database '{DatabaseName}' is available", Data: circuitBreakerResult.Data);
         }
         catch (Exception e)

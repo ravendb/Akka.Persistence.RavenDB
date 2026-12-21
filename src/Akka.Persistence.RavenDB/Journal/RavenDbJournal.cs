@@ -129,7 +129,7 @@ namespace Akka.Persistence.RavenDb.Journal
             long max, 
             Action<IPersistentRepresentation> recoveryCallback)
         {
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             using var cts = _store.GetReadCancellationTokenSource(TimeSpan.FromMinutes(5));
 
             session.Advanced.SessionInfo.SetContext(persistenceId);
@@ -143,7 +143,7 @@ namespace Akka.Persistence.RavenDb.Journal
             // when running in a cluster we can connect to a node that doesn't have all events just yet.
             // so we subscribe to the node to get notified when new events for this actor will arrive
             var waiter = new AsyncManualResetEvent();
-            var changes = _store.Instance.Changes(_store.Instance.Database, node.ClusterTag);
+            var changes = _store.Instance.Changes(_store.DatabaseName, node.ClusterTag);
             await changes.EnsureConnectedNow().ConfigureAwait(false);
 
             var prefixChanges = changes.ForDocumentsStartingWith(prefix);
@@ -187,7 +187,7 @@ namespace Akka.Persistence.RavenDb.Journal
         {
             using (await GetLocker(persistenceId).WriterLockAsync(cancellationToken).ConfigureAwait(false))
             {
-                using var session = _store.Instance.OpenAsyncSession();
+                using var session = _store.OpenAsyncSession();
                 using var cts = _store.GetReadCancellationTokenSource(timeout: null, cancellationToken);
                 session.Advanced.SessionInfo.SetContext(persistenceId);
                 session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
@@ -233,7 +233,7 @@ namespace Akka.Persistence.RavenDb.Journal
         {
             var persistenceId = atomicWrites.Key;
             using var _ = await GetLocker(persistenceId).ReaderLockAsync(cts.Token).ConfigureAwait(false);
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
 
             if (Persistence.QueryConfiguration.WaitForNonStale) // used for tests
                 session.Advanced.WaitForIndexesAfterSaveChanges();
@@ -289,7 +289,7 @@ namespace Akka.Persistence.RavenDb.Journal
             {
                 deleted = 0;
                 using var readCts = _store.GetReadCancellationTokenSource(timeout: null, cancellationToken);
-                using var session = _store.Instance.OpenAsyncSession();
+                using var session = _store.OpenAsyncSession();
                 
                 session.Advanced.SessionInfo.SetContext(persistenceId);
                 session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);

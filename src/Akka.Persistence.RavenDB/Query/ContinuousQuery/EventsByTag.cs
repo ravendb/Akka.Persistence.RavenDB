@@ -26,7 +26,7 @@ public class EventsByTag : ContinuousQuery<TimeoutChange>
 
     protected override async Task QueryAsync()
     {
-        using var session = Ravendb.Store.Instance.OpenAsyncSession();
+        using var session = Ravendb.Store.OpenAsyncSession();
         using var cts = Ravendb.Store.GetReadCancellationTokenSource();
         session.Advanced.SessionInfo.SetContext(_tag);
 
