@@ -78,10 +78,6 @@ akka.persistence {
             # If a password is required, it should be stored in the `RAVEN_CERTIFICATE_PASSWORD` env variable. (Using hosting will store it automatically.)
             #certificate-path = "\\path\\to\\cert.pfx"
 
-            # Name of a shared store (see Shared document stores) to use instead of the connection above.
-            # When set, urls, name, certificate-path, http-version and disable-tcp-compression are not used.
-            #store-name = ""
-
             # Timeout for 'save' requests sent to RavenDB, such as writing or deleting
             # as opposed to stream operations which may take longer and have a different timeout (12h).
             # Client will fail requests that take longer than this.
@@ -125,10 +121,6 @@ akka.persistence {
             # Location of a client certificate to access a secure RavenDB database.
             # If a password is required, it should be stored in the `RAVEN_CERTIFICATE_PASSWORD` env variable. (Using hosting will store it automatically.)
             #certificate-path = "\\path\\to\\cert.pfx"
-
-            # Name of a shared store (see Shared document stores) to use instead of the connection above.
-            # When set, urls, name, certificate-path, http-version and disable-tcp-compression are not used.
-            #store-name = ""
 
             # Timeout for 'save' requests sent to RavenDB, such as writing or deleting
             # as opposed to stream operations which may take longer and have a different timeout (12h).
@@ -352,19 +344,4 @@ var setup = BootstrapSetup.Create().WithConfig(config)
         .AddStore("external", documentStore)
         .ConfigureConventions("analytics", conventions => conventions.MaxNumberOfRequestsPerSession = 50));
 var system = ActorSystem.Create("my-system", setup);
-```
-
-The journal and the snapshot store use a shared store only when `store-name` is set; otherwise each keeps its own connection.
-With a shared store, the connection and conventions settings of the plugin are not used, the plugin never disposes the store,
-and the store must use `LoadBalanceBehavior.UseSessionContext` (stores created from `akka.ravendb.stores` do), because the
-journal sends the requests of each persistence id to one node. The store must also keep optimistic concurrency disabled, because
-the journal writes in cluster-wide transactions, and keep the default collection names of the plugin's documents, because the
-document IDs are built from them. The plugin checks these conventions when it starts. With _Akka.Hosting_:
-
-```csharp
-builder
-    .WithRavenDbStore(new[] { "http://localhost:8080" }, "Akka")
-    .WithRavenDbPersistence(
-        journal => journal.StoreName = RavenDbStoreSettings.DefaultStoreName,
-        snapshot => snapshot.StoreName = RavenDbStoreSettings.DefaultStoreName);
 ```
