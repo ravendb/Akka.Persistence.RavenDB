@@ -408,7 +408,8 @@ namespace Akka.Persistence.RavenDb.Hosting
         }
 
         // The overloads below keep the signatures without snapshotBuilder, so assemblies compiled against earlier versions
-        // still find them. Their parameters have no default values, so calls in source code resolve to the overloads above.
+        // still find them. A source call that passes every one of their parameters also binds here, and forwards to the
+        // overloads above.
 
         [EditorBrowsable(EditorBrowsableState.Never)]
         public static AkkaConfigurationBuilder WithRavenDbPersistence(
