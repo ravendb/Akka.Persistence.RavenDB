@@ -4,15 +4,20 @@ using Akka.Configuration;
 using Akka.Hosting;
 using Akka.Persistence.Query;
 using Akka.Persistence.RavenDb.Hosting;
+using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Query;
 using Akka.RavenDb.Common;
 using Akka.RavenDb.Common.Hosting;
+using Akka.Streams;
+using Akka.Streams.Dsl;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
+using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Documents.Session;
 using Raven.Client.Http;
+using Raven.Client.ServerWide.Operations;
 
 namespace Akka.Persistence.RavenDb.Tests
 {
@@ -34,7 +39,9 @@ namespace Akka.Persistence.RavenDb.Tests
         [Theory]
         [InlineData("")]
         [InlineData(SameConnection)]
-        public void Plugins_without_a_connection_or_with_the_shared_one_should_use_the_shared_store(string connection)
+        [InlineData("""urls = ["HTTP://127.0.0.1:1/"], name = "db" """)]
+        [InlineData($"""urls = ["{Url}"], name = "other" """)]
+        public void Plugins_without_a_connection_or_on_the_shared_server_should_use_the_shared_store(string connection)
         {
             using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig(connection, connection, SharedConnection));
             var shared = RavenDbDocumentStore.Get(system).Store;
@@ -52,7 +59,6 @@ namespace Akka.Persistence.RavenDb.Tests
 
         [Theory]
         [InlineData("""urls = ["http://127.0.0.1:2"], name = "db" """)]
-        [InlineData($"""urls = ["{Url}"], name = "other" """)]
         [InlineData($"""urls = ["{Url}"], name = "db", http-version = "1.1" """)]
         public void Plugin_with_another_connection_should_use_its_own_store(string snapshotConnection)
         {
@@ -103,6 +109,31 @@ namespace Akka.Persistence.RavenDb.Tests
 
             Assert.Equal(["http://localhost:8080"], journalStore.Instance.Urls);
             Assert.Equal("AkkaStorage", journalStore.Instance.Database);
+        }
+
+        [Fact]
+        public void Plugin_with_its_own_connection_should_use_the_shared_store_without_a_default_database()
+        {
+            using var appStore = new DocumentStore { Urls = [Url] };
+            appStore.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;
+            appStore.Initialize();
+
+            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateSetup(appStore));
+            using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
+
+            Assert.Same(appStore, journalStore.Instance);
+        }
+
+        [Fact]
+        public void Plugin_with_its_own_connection_should_use_its_own_store_when_the_shared_store_does_not_fit()
+        {
+            using var appStore = new DocumentStore { Urls = [Url], Database = "db" };
+            appStore.Initialize();
+
+            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateSetup(appStore));
+            using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
+
+            Assert.NotSame(appStore, journalStore.Instance);
         }
 
         [Fact]
@@ -166,14 +197,19 @@ namespace Akka.Persistence.RavenDb.Tests
             }
         }
 
-        [Fact]
-        public async Task Journal_snapshot_store_and_read_journal_should_work_on_the_shared_store()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Plugins_should_work_through_the_shared_store(bool ownDatabase)
         {
-            var databaseName = $"{nameof(RavenDbPersistenceStoreSpec)}_{Guid.NewGuid():N}";
+            var sharedDatabase = $"{nameof(RavenDbPersistenceStoreSpec)}_{Guid.NewGuid():N}";
+            var databaseName = ownDatabase ? $"{nameof(RavenDbPersistenceStoreSpec)}_{Guid.NewGuid():N}" : sharedDatabase;
             try
             {
-                var shared = $$"""akka.ravendb { urls = ["{{RavenDbFixture.Urls[0]}}"], name = "{{databaseName}}" }""";
-                using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig("auto-initialize = on", "auto-initialize = on", shared));
+                var url = RavenDbFixture.Urls[0];
+                var connection = ownDatabase ? $"""urls = ["{url}"], name = "{databaseName}", auto-initialize = on""" : "auto-initialize = on";
+                var shared = $$"""akka.ravendb { urls = ["{{url}}"], name = "{{sharedDatabase}}" }""";
+                using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig(connection, connection, shared));
 
                 // Two events and a snapshot between them, then a new incarnation recovers from the snapshot and the event after it
                 var notes = system.ActorOf(Props.Create(() => new NotesActor("notes")));
@@ -186,17 +222,55 @@ namespace Akka.Persistence.RavenDb.Tests
                 var state = await recovered.Ask<NotesActor.State>(NotesActor.Get, Timeout);
                 Assert.Equal(["a", "b"], state.Notes);
                 Assert.True(state.RecoveredFromSnapshot);
-
-                var store = RavenDbDocumentStore.Get(system).Store;
-                Assert.True(store.GetRequestExecutor().NumberOfServerRequests > 0);
+                await recovered.GracefulStop(Timeout);
 
                 var readJournal = PersistenceQuery.Get(system).ReadJournalFor<RavenDbReadJournal>(RavenDbReadJournal.Identifier);
+                var materializer = system.Materializer();
+                var events = await readJournal.CurrentEventsByPersistenceId("notes", 0, long.MaxValue).RunWith(Sink.Seq<EventEnvelope>(), materializer);
+                Assert.Equal(["a", "b"], events.Select(e => e.Event));
+                var liveEvents = await readJournal.EventsByPersistenceId("notes", 0, long.MaxValue).Take(2).RunWith(Sink.Seq<EventEnvelope>(), materializer);
+                Assert.Equal(["a", "b"], liveEvents.Select(e => e.Event));
+                var ids = await readJournal.PersistenceIds().Take(1).RunWith(Sink.Seq<string>(), materializer);
+                Assert.Equal(["notes"], ids);
+
+                var persistence = Persistence.Instance.Apply(system);
+                var health = await persistence.CheckJournalHealthAsync(JournalId, CancellationToken.None);
+                Assert.Equal(PersistenceHealthStatus.Healthy, health.Status);
+                Assert.Equal($"RavenDB database '{databaseName}' is available", health.Description);
+
+                using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
+                Assert.IsType<Status.Success>(await journalStore.EnsureIndexesCreatedAsync());
+
+                var store = RavenDbDocumentStore.Get(system).Store;
+                Assert.Same(store, journalStore.Instance);
                 Assert.Same(store, readJournal.Store.Instance);
+
+                var indexes = await store.Maintenance.ForDatabase(databaseName).SendAsync(new GetIndexNamesOperation(0, int.MaxValue));
+                Assert.Contains(nameof(EventsByTagAndChangeVector), indexes);
+                Assert.Contains(nameof(ActorsByChangeVector), indexes);
+
+                // After deleting the first event and the snapshot, the actor recovers from the second event only
+                await persistence.JournalFor(null).Ask<DeleteMessagesSuccess>(replyTo => new DeleteMessagesTo("notes", 1, replyTo), Timeout, CancellationToken.None);
+                await persistence.SnapshotStoreFor(null).Ask<DeleteSnapshotsSuccess>(new DeleteSnapshots("notes", SnapshotSelectionCriteria.Latest), Timeout);
+
+                var afterDelete = system.ActorOf(Props.Create(() => new NotesActor("notes")));
+                Assert.Equal(new NotesActor.State(["b"], RecoveredFromSnapshot: false), await afterDelete.Ask<NotesActor.State>(NotesActor.Get, Timeout), new StateComparer());
+
+                // Nothing is written to the default database of the shared store when the plugins have their own
+                if (ownDatabase)
+                    Assert.Null(await store.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(sharedDatabase)));
             }
             finally
             {
                 TestDriverExtension.DeleteDatabase(databaseName);
             }
+        }
+
+        private sealed class StateComparer : IEqualityComparer<NotesActor.State>
+        {
+            public bool Equals(NotesActor.State x, NotesActor.State y) => x.Notes.SequenceEqual(y.Notes) && x.RecoveredFromSnapshot == y.RecoveredFromSnapshot;
+
+            public int GetHashCode(NotesActor.State obj) => obj.Notes.Length;
         }
 
         private static void AssertSnapshotStoreUsesItsOwnStore(ActorSystem system)
@@ -211,6 +285,11 @@ namespace Akka.Persistence.RavenDb.Tests
             snapshotStore.Dispose();
             Assert.True(own.WasDisposed);
             Assert.False(shared.WasDisposed);
+        }
+
+        private static ActorSystemSetup CreateSetup(DocumentStore appStore)
+        {
+            return BootstrapSetup.Create().WithConfig(CreateConfig(SameConnection, SameConnection)).And(new RavenDbDocumentStoreSetup(appStore));
         }
 
         private static Config CreateConfig(string journalSection, string snapshotSection, string shared = "")

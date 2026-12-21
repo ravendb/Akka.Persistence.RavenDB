@@ -21,7 +21,7 @@ public class PersistenceIds : ContinuousQuery<IndexChange, string>
 
     protected override async Task QueryAsync()
     {
-        using var session = Ravendb.Store.Instance.OpenAsyncSession();
+        using var session = Ravendb.Store.OpenAsyncSession();
         
         var q = session.Advanced.AsyncDocumentQuery<UniqueActor>(indexName: nameof(ActorsByChangeVector));
         q = _offset.ApplyOffset(q);
