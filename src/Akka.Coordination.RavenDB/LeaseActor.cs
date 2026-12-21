@@ -133,11 +133,18 @@ namespace Akka.Coordination.RavenDb
             {
                 try
                 {
-                    // Deletes only our exact value: when it is gone or has another index, it is not ours, and it expires
+                    // Deletes only our value: when it is gone or has another owner, it is left alone
                     if (_index != 0)
                     {
                         using var cts = new CancellationTokenSource(_operationTimeout);
                         var result = await _api.DeleteAsync(LeaseName, _index, cts.Token);
+
+                        // No Heartbeat message runs here (the mailbox waits for this handler), but the index may still
+                        // have moved: an earlier heartbeat write that timed out may have been applied by RavenDB.
+                        // Repeated while the value is ours with another index, like WriteOursAsync
+                        while (!result.Successful && result.Current is { } current && current.Owner == OwnerName)
+                            result = await _api.DeleteAsync(LeaseName, current.Index, cts.Token);
+
                         if (!result.Successful)
                             _log.Info("Lease [{0}] for [{1}] was no longer ours when released", LeaseName, OwnerName);
                     }

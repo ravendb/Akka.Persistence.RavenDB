@@ -111,7 +111,7 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Release_should_leave_its_value_to_expire_when_the_index_moved()
+        public async Task Release_should_delete_its_value_when_the_index_moved()
         {
             using var store = NewDatabase();
             using var system = CreateSystem(store);
@@ -126,12 +126,9 @@ namespace Akka.Coordination.RavenDb.Tests
 
             Assert.True(await lease.Release());
 
-            // Release deletes only with the index it knows, so the moved value stays until it expires,
-            // and this owner no longer claims the lease
+            // The value is still ours with the new index, so Release deletes it at once instead of leaving it to expire
             Assert.False(lease.CheckLease());
-            var stored = await ReadLeaseAsync(store, LeaseName);
-            Assert.Equal("owner-1", stored?.Owner);
-            Assert.Equal(moved.Current!.Index, stored!.Index);
+            Assert.Null(await ReadLeaseAsync(store, LeaseName));
         }
 
         [Fact]
