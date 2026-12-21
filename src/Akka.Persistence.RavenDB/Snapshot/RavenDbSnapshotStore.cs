@@ -25,7 +25,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
             _configuration = configuration;
             _serialization = Context.System.Serialization;
             _journalRef = Persistence.Instance.Apply(Context.System).JournalFor("");
-            _store = new RavenDbStore(_configuration);
+            _store = new RavenDbStore(_configuration, Context.System);
         }
 
         public async Task<object> Initialize()
