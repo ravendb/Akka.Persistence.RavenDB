@@ -3,7 +3,7 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
-using Akka.Persistence.RavenDb;
+using Akka.RavenDb.Common;
 using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
@@ -18,9 +18,9 @@ namespace Akka.Discovery.RavenDb.Tests
         private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
 
-        // The discovery section, the persistence connection and the defaults (which hold the "class" setting)
+        // The discovery section, the shared connection and the defaults (which hold the "class" setting)
         private static ActorSystem CreateSystem(string name, string url, string database, string discovery, string method = "ravendb")
-            => ActorSystem.Create(name, DiscoveryConfig(discovery, method).WithFallback(PersistenceConnection(url, database)));
+            => ActorSystem.Create(name, DiscoveryConfig(discovery, method).WithFallback(SharedConnection(url, database)));
 
         private static ActorSystem CreateSystem(string name, IDocumentStore store, string discovery, string method = "ravendb")
             => CreateSystem(name, store.Urls[0], store.Database, discovery, method);
@@ -270,30 +270,30 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public void Discovery_should_not_be_created_without_the_connection_of_the_persistence_plugin()
+        public void Discovery_should_not_be_created_without_a_shared_store()
         {
             using var system = ActorSystem.Create("no-connection-spec", DiscoveryConfig("""service-name = "shop" """));
 
             var exception = Assert.ThrowsAny<Exception>(() => Discovery.Get(system).LoadServiceDiscovery("ravendb"));
 
             var cause = Assert.IsType<ConfigurationException>(exception.GetBaseException());
-            Assert.Equal("RavenDB discovery uses the connection of the RavenDB persistence plugin: configure 'akka.persistence.journal.ravendb'", cause.Message);
+            Assert.Equal("RavenDB has no shared document store: configure 'akka.ravendb' or pass the store in RavenDbDocumentStoreSetup", cause.Message);
         }
 
         [Fact]
-        public async Task Discovery_should_use_the_store_of_the_persistence_plugin()
+        public async Task Discovery_should_use_the_shared_store()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("persistence-store-spec", store, NodeSettings(18558) + "\nread-only = true");
-            var persistenceStore = RavenDbPersistence.Get(system).Store;
+            using var system = CreateSystem("shared-store-spec", store, NodeSettings(18558) + "\nread-only = true");
+            var sharedStore = RavenDbDocumentStore.Get(system).Store;
 
             // The first request also fetches the topology, so count from after it
-            await persistenceStore.Maintenance.SendAsync(new GetStatisticsOperation());
-            var requests = persistenceStore.GetRequestExecutor().NumberOfServerRequests;
+            await sharedStore.Maintenance.SendAsync(new GetStatisticsOperation());
+            var requests = sharedStore.GetRequestExecutor().NumberOfServerRequests;
 
             await LookupPortsAsync(Discovery.Get(system).Default);
 
-            Assert.True(persistenceStore.GetRequestExecutor().NumberOfServerRequests > requests);
+            Assert.True(sharedStore.GetRequestExecutor().NumberOfServerRequests > requests);
         }
     }
 }

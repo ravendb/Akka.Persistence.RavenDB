@@ -9,7 +9,7 @@ namespace Akka.Coordination.RavenDb
     /// Akka.Hosting options of the RavenDB lease. Pass it to <see cref="RavenDbLeaseHostingExtensions.WithRavenDbLease(AkkaConfigurationBuilder, RavenDbLeaseOption)"/>,
     /// and as the lease implementation of the features that use a lease (for example Cluster Singleton or Sharding).
     /// Unset values keep the defaults of the <c>akka.coordination.lease.ravendb</c> section.
-    /// The lease uses the connection of the RavenDB persistence plugin.
+    /// The lease uses the shared RavenDB document store (<c>akka.ravendb</c>).
     /// </summary>
     public sealed class RavenDbLeaseOption : LeaseOptionBase
     {

@@ -1,5 +1,7 @@
 ﻿using Akka.Actor;
 using Akka.Configuration;
+using Akka.RavenDb.Common;
+using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
 using Raven.Client.Http;
 using System.Security.Cryptography.X509Certificates;
@@ -8,9 +10,19 @@ namespace Akka.Persistence.RavenDb
 {
     public abstract class RavenDbConfiguration
     {
-        public const string CertificatePasswordVariable = "RAVEN_CERTIFICATE_PASSWORD";
+        public const string CertificatePasswordVariable = RavenDbDocumentStore.CertificatePasswordVariable;
 
+        private const string DefaultUrl = "http://localhost:8080";
+        private const string DefaultName = "AkkaStorage";
+
+        /// <summary>
+        /// The database of the plugin's own store; a plugin that uses the shared store (<see cref="RavenDbDocumentStore"/>) works on the shared store's database.
+        /// </summary>
         public readonly string Name;
+
+        /// <summary>
+        /// The URLs of the plugin's own store; a plugin that uses the shared store (<see cref="RavenDbDocumentStore"/>) connects to the shared store's URLs.
+        /// </summary>
         public readonly string[] Urls;
         public readonly string CertificatePath;
         public readonly X509Certificate2? Certificate;
@@ -20,6 +32,8 @@ namespace Akka.Persistence.RavenDb
         public readonly TimeSpan HealthCheckTimeout;
         public readonly Action<DocumentConventions>? ModifyDocumentConventions;
 
+        internal readonly bool SetsConnection;
+
         /// <summary>
         /// Flag determining whether the database should be automatically initialized.
         /// </summary>
@@ -27,8 +41,9 @@ namespace Akka.Persistence.RavenDb
 
         protected RavenDbConfiguration(Config config, ActorSystem system)
         {
-            Name = config.GetString("name") ?? throw new ArgumentException("name must be provided");
-            Urls = config.GetStringList("urls")?.ToArray() ?? throw new ArgumentException("urls must be provided");
+            SetsConnection = config.HasPath("urls") || config.HasPath("name");
+            Name = config.GetString("name", DefaultName);
+            Urls = config.HasPath("urls") ? config.GetStringList("urls").ToArray() : [DefaultUrl];
             CertificatePath = config.GetString("certificate-path");
             AutoInitialize = config.GetBoolean("auto-initialize", true);
 
@@ -66,15 +81,20 @@ namespace Akka.Persistence.RavenDb
 
         protected abstract RavenDbSetup GetSetup(ActorSystem system);
 
-        // True when one document store can serve both: same servers, database, certificate and conventions
-        internal bool HasSameConnectionAs(RavenDbConfiguration other)
+        // True when the store is the one this plugin would create
+        internal bool HasSameConnectionAs(DocumentStore store)
         {
-            return Urls.SequenceEqual(other.Urls) &&
-                   string.Equals(Name, other.Name, StringComparison.OrdinalIgnoreCase) &&
-                   Certificate?.Thumbprint == other.Certificate?.Thumbprint &&
-                   HttpVersion == other.HttpVersion &&
-                   DisableTcpCompression == other.DisableTcpCompression &&
-                   Equals(ModifyDocumentConventions, other.ModifyDocumentConventions);
+            return Urls.SequenceEqual(store.Urls) &&
+                   string.Equals(Name, store.Database, StringComparison.OrdinalIgnoreCase) &&
+                   Certificate?.Thumbprint == store.Certificate?.Thumbprint &&
+                   HasSameConventionsAs(store);
+        }
+
+        internal bool HasSameConventionsAs(DocumentStore store)
+        {
+            return HttpVersion == store.Conventions.HttpVersion &&
+                   DisableTcpCompression == store.Conventions.DisableTcpCompression &&
+                   ModifyDocumentConventions is null;
         }
 
         public DocumentConventions ToDocumentConventions()

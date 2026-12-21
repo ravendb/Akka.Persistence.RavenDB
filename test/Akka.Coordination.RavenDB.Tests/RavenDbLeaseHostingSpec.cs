@@ -1,7 +1,7 @@
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
-using Akka.Persistence.RavenDb.Hosting;
+using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -56,12 +56,12 @@ namespace Akka.Coordination.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Lease_should_be_acquired_with_the_connection_of_the_persistence_plugin()
+        public async Task Lease_should_be_acquired_with_the_shared_store()
         {
             using var store = NewDatabase();
             using var host = new HostBuilder()
                 .ConfigureServices(services => services.AddAkka("hosting-lease-spec", builder => builder
-                    .WithRavenDbPersistence(store.Urls, store.Database)
+                    .WithRavenDbStore(store.Urls, store.Database)
                     .WithRavenDbLease(new RavenDbLeaseOption())))
                 .Build();
             await host.StartAsync();

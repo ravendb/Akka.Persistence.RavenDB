@@ -82,7 +82,7 @@ namespace Akka.Persistence.RavenDb.Journal
                 // and would never be answered if it fails
                 case CheckJournalHealth _:
                     Sender.Tell(new JournalHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
-                        $"RavenDB journal is still initializing database '{_configuration.Name}'")));
+                        $"RavenDB journal is still initializing database '{_store.DatabaseName}'")));
                     break;
 
                 default:

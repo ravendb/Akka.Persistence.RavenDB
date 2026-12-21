@@ -1,14 +1,13 @@
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Coordination.RavenDb.Api;
-using Akka.Persistence.RavenDb;
-using Akka.Persistence.RavenDb.Journal;
+using Akka.RavenDb.Common;
 
 namespace Akka.Coordination.RavenDb
 {
     /// <summary>
-    /// A lease stored in RavenDB as a compare-exchange value, in the database of the RavenDB persistence plugin and through
-    /// its document store (<see cref="RavenDbPersistence.Store"/>). Configured in the <c>akka.coordination.lease.ravendb</c>
+    /// A lease stored in RavenDB as a compare-exchange value, through the shared RavenDB document store of the actor system
+    /// (<see cref="RavenDbDocumentStore"/>). Configured in the <c>akka.coordination.lease.ravendb</c>
     /// section (see <see cref="DefaultConfiguration"/>) and created by Akka's <see cref="LeaseProvider"/>.
     /// The RavenDB calls run in one actor, one message at a time, so Acquire, Release and the heartbeat never run at the same time.
     /// </summary>
@@ -41,7 +40,7 @@ namespace Akka.Coordination.RavenDb
         {
         }
 
-        // The api is given by tests; otherwise it is created on the store of the persistence plugin
+        // The api is given by tests; otherwise it is created on the shared store
         internal RavenDbLease(LeaseSettings settings, ExtendedActorSystem system, IRavenDbLeaseApi? api) : base(settings)
         {
             var timeouts = settings.TimeoutSettings;
@@ -53,14 +52,7 @@ namespace Akka.Coordination.RavenDb
                     $"RavenDB lease setting 'heartbeat-interval' ({timeouts.HeartbeatInterval}) must be less than a third of " +
                     $"'heartbeat-timeout' ({timeouts.HeartbeatTimeout})");
 
-            if (api is null)
-            {
-                if (system.Settings.Config.HasPath(RavenDbJournalConfiguration.Identifier) == false)
-                    throw new ConfigurationException(
-                        $"RavenDB lease uses the connection of the RavenDB persistence plugin: configure '{RavenDbJournalConfiguration.Identifier}'");
-
-                api = new RavenDbLeaseApi(RavenDbPersistence.Get(system).Store);
-            }
+            api ??= new RavenDbLeaseApi(RavenDbDocumentStore.Get(system).Store);
 
             _askTimeout = timeouts.OperationTimeout;
             _actor = system.SystemActorOf(Props.Create(() => new LeaseActor(this, api)),

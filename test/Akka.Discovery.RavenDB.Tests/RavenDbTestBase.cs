@@ -1,5 +1,4 @@
 using Akka.Configuration;
-using Akka.Persistence.RavenDb;
 using Raven.Client.Documents;
 using Raven.Embedded;
 using Raven.TestDriver;
@@ -31,13 +30,13 @@ namespace Akka.Discovery.RavenDb.Tests
         protected static RavenDbDiscoverySettings CreateSettings(string settings = "")
             => RavenDbDiscoverySettings.Create(Akka.Configuration.Config.Empty, ConfigurationFactory.ParseString(settings));
 
-        // The connection of the persistence plugin, which the discovery uses
-        protected static Akka.Configuration.Config PersistenceConnection(string url, string database)
+        // The connection of the shared store, which the discovery uses
+        protected static Akka.Configuration.Config SharedConnection(string url, string database)
             => ConfigurationFactory.ParseString($$"""
-                akka.persistence.journal.ravendb {
+                akka.ravendb {
                     urls = ["{{url}}"]
                     name = "{{database}}"
                 }
-                """).WithFallback(RavenDbPersistence.DefaultConfiguration());
+                """);
     }
 }

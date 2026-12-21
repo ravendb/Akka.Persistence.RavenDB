@@ -77,7 +77,7 @@ namespace Akka.Discovery.RavenDb.Tests
                     }
                 }
                 """)
-                .WithFallback(PersistenceConnection(store.Urls[0], store.Database))
+                .WithFallback(SharedConnection(store.Urls[0], store.Database))
                 .WithFallback(RavenDbDiscoverySettings.DefaultConfiguration));
 
         private static int UpMembers(ActorSystem system)
