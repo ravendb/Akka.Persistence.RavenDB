@@ -2,7 +2,6 @@ using System.Globalization;
 using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Api
 {
@@ -28,10 +27,6 @@ namespace Akka.Discovery.RavenDb.Api
         public async Task PutAsync(CancellationToken token)
         {
             using var session = _store.OpenAsyncSession();
-
-            // The document is overwritten without being loaded, which optimistic concurrency (a store-wide convention) would reject
-            session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.None;
-
             await session.StoreAsync(_self, _id, token).ConfigureAwait(false);
             session.Advanced.GetMetadataFor(_self)[Constants.Documents.Metadata.Expires] = (DateTime.UtcNow + _ttl).ToString("O");
             await session.SaveChangesAsync(token).ConfigureAwait(false);

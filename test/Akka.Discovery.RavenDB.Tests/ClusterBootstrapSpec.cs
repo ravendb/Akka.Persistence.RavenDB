@@ -52,8 +52,6 @@ namespace Akka.Discovery.RavenDb.Tests
                     discovery {
                         method = ravendb
                         ravendb {
-                            urls = ["{{store.Urls[0]}}"]
-                            name = "{{store.Database}}"
                             service-name = "shop"
                             public-hostname = "127.0.0.1"
                             public-port = {{managementPort}}
@@ -78,7 +76,9 @@ namespace Akka.Discovery.RavenDb.Tests
                         }
                     }
                 }
-                """).WithFallback(RavenDbDiscoverySettings.DefaultConfiguration));
+                """)
+                .WithFallback(PersistenceConnection(store.Urls[0], store.Database))
+                .WithFallback(RavenDbDiscoverySettings.DefaultConfiguration));
 
         private static int UpMembers(ActorSystem system)
         {

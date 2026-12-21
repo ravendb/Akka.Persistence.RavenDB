@@ -1,4 +1,5 @@
 using Akka.Configuration;
+using Akka.Persistence.RavenDb;
 using Raven.Client.Documents;
 using Raven.Embedded;
 using Raven.TestDriver;
@@ -25,13 +26,18 @@ namespace Akka.Discovery.RavenDb.Tests
         protected IDocumentStore NewDatabase() => GetDocumentStore();
 
         /// <summary>
-        /// Discovery settings for the database of <paramref name="store"/>, plus <paramref name="settings"/> (HOCON).
+        /// Discovery settings from <paramref name="settings"/> (HOCON) and the defaults.
         /// </summary>
-        protected static RavenDbDiscoverySettings CreateSettings(IDocumentStore store, string settings = "")
-            => RavenDbDiscoverySettings.Create(Akka.Configuration.Config.Empty, ConfigurationFactory.ParseString($$"""
-                urls = ["{{store.Urls[0]}}"]
-                name = "{{store.Database}}"
-                {{settings}}
-                """));
+        protected static RavenDbDiscoverySettings CreateSettings(string settings = "")
+            => RavenDbDiscoverySettings.Create(Akka.Configuration.Config.Empty, ConfigurationFactory.ParseString(settings));
+
+        // The connection of the persistence plugin, which the discovery uses
+        protected static Akka.Configuration.Config PersistenceConnection(string url, string database)
+            => ConfigurationFactory.ParseString($$"""
+                akka.persistence.journal.ravendb {
+                    urls = ["{{url}}"]
+                    name = "{{database}}"
+                }
+                """).WithFallback(RavenDbPersistence.DefaultConfiguration());
     }
 }

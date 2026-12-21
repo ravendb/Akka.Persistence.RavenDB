@@ -15,27 +15,6 @@ namespace Akka.Discovery.RavenDb
         /// Cluster Bootstrap must be configured too, and it registers this node when it starts.
         /// </summary>
         /// <param name="builder">The builder instance being configured.</param>
-        /// <param name="urls">URLs of the RavenDB cluster.</param>
-        /// <param name="databaseName">Name of the database that stores the discovery documents. The database must exist.</param>
-        /// <param name="serviceName">The service name of the cluster; <c>null</c> keeps the default.</param>
-        /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
-        public static AkkaConfigurationBuilder WithRavenDbDiscovery(
-            this AkkaConfigurationBuilder builder,
-            string[] urls,
-            string databaseName,
-            string? serviceName = null)
-            => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
-            {
-                Urls = urls,
-                Name = databaseName,
-                ServiceName = serviceName
-            });
-
-        /// <summary>
-        /// Adds the RavenDB service discovery to the actor system. This only configures the discovery method:
-        /// Cluster Bootstrap must be configured too, and it registers this node when it starts.
-        /// </summary>
-        /// <param name="builder">The builder instance being configured.</param>
         /// <param name="configure">Sets the options of the discovery.</param>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
         public static AkkaConfigurationBuilder WithRavenDbDiscovery(

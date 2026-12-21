@@ -11,6 +11,7 @@ namespace Akka.Discovery.RavenDb
     /// Akka.Hosting options of the RavenDB service discovery. Pass it to
     /// <see cref="RavenDbDiscoveryHostingExtensions.WithRavenDbDiscovery(AkkaConfigurationBuilder, RavenDbDiscoveryOptions)"/>.
     /// Unset values keep the defaults of the <c>akka.discovery.ravendb</c> section.
+    /// The discovery uses the connection of the RavenDB persistence plugin.
     /// </summary>
     public sealed class RavenDbDiscoveryOptions : IDiscoveryOptions
     {
@@ -52,29 +53,6 @@ namespace Akka.Discovery.RavenDb
         public string? ServiceName { get; set; }
 
         /// <summary>
-        /// Name of the shared store (<c>akka.ravendb.stores.&lt;name&gt;</c>, for example added with <c>WithRavenDbStore</c>) that holds
-        /// the discovery documents. When set, <see cref="Urls"/>, <see cref="Name"/> and <see cref="CertificatePath"/> are not used.
-        /// When neither this nor <see cref="Urls"/> and <see cref="Name"/> are set, the discovery uses the default shared store.
-        /// </summary>
-        public string? StoreName { get; set; }
-
-        /// <summary>
-        /// URLs of the RavenDB cluster.
-        /// </summary>
-        public string[]? Urls { get; set; }
-
-        /// <summary>
-        /// Name of the database that stores the discovery documents. The database must exist.
-        /// </summary>
-        public string? Name { get; set; }
-
-        /// <summary>
-        /// Path of the client certificate of a secured database. Its password is read from the
-        /// <c>RAVEN_CERTIFICATE_PASSWORD</c> environment variable.
-        /// </summary>
-        public string? CertificatePath { get; set; }
-
-        /// <summary>
         /// How long a node is found after its last successful heartbeat.
         /// </summary>
         public TimeSpan? Ttl { get; set; }
@@ -107,18 +85,6 @@ namespace Akka.Discovery.RavenDb
 
             if (ServiceName is not null)
                 sb.AppendLine($"service-name = {ServiceName.ToHocon()}");
-
-            if (StoreName is not null)
-                sb.AppendLine($"store-name = {StoreName.ToHocon()}");
-
-            if (Urls is { Length: > 0 })
-                sb.AppendLine($"urls = [{string.Join(",", Urls.Select(url => url.ToHocon()))}]");
-
-            if (Name is not null)
-                sb.AppendLine($"name = {Name.ToHocon()}");
-
-            if (CertificatePath is not null)
-                sb.AppendLine($"certificate-path = {CertificatePath.ToHocon()}");
 
             if (Ttl is not null)
                 sb.AppendLine($"ttl = {Ttl.ToHocon()}");

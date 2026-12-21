@@ -1,12 +1,12 @@
 using System.Net;
 using Akka.Actor;
-using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
-using Akka.RavenDb.Common;
+using Akka.Persistence.RavenDb;
 using Raven.Client;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -18,21 +18,25 @@ namespace Akka.Discovery.RavenDb.Tests
         private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
 
-        // The discovery section plus the defaults (which hold the "class" setting)
-        private static ActorSystem CreateSystem(string name, string discovery, string method = "ravendb")
-            => ActorSystem.Create(name, ConfigurationFactory.ParseString($$"""
+        // The discovery section, the persistence connection and the defaults (which hold the "class" setting)
+        private static ActorSystem CreateSystem(string name, string url, string database, string discovery, string method = "ravendb")
+            => ActorSystem.Create(name, DiscoveryConfig(discovery, method).WithFallback(PersistenceConnection(url, database)));
+
+        private static ActorSystem CreateSystem(string name, IDocumentStore store, string discovery, string method = "ravendb")
+            => CreateSystem(name, store.Urls[0], store.Database, discovery, method);
+
+        private static Akka.Configuration.Config DiscoveryConfig(string discovery, string method = "ravendb")
+            => ConfigurationFactory.ParseString($$"""
                 akka.discovery {
                     method = {{method}}
                     {{method}} {
                         {{discovery}}
                     }
                 }
-                """).WithFallback(RavenDbDiscoverySettings.DefaultConfiguration));
+                """).WithFallback(RavenDbDiscoverySettings.DefaultConfiguration);
 
-        private static string NodeSettings(IDocumentStore store, int port, string service = "shop")
+        private static string NodeSettings(int port, string service = "shop")
             => $"""
-                urls = ["{store.Urls[0]}"]
-                name = "{store.Database}"
                 service-name = "{service}"
                 public-hostname = "127.0.0.1"
                 public-port = {port}
@@ -57,8 +61,8 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         // A node with a short heartbeat, so the tests see several writes
-        private static string FastNodeSettings(IDocumentStore store, int port)
-            => NodeSettings(store, port) + """
+        private static string FastNodeSettings(int port)
+            => NodeSettings(port) + """
 
                 ttl = 5s
                 ttl-heartbeat-interval = 200ms
@@ -80,7 +84,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Heartbeat_should_move_the_expiration_forward()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("heartbeat-spec", FastNodeSettings(store, 1));
+            using var system = CreateSystem("heartbeat-spec", store, FastNodeSettings(1));
             Discovery.Get(system).LoadServiceDiscovery("ravendb");
             await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
             var first = await GetExpiresAtAsync(store, 1);
@@ -92,7 +96,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Heartbeat_should_write_a_deleted_document_again()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("heartbeat-deleted-spec", FastNodeSettings(store, 1));
+            using var system = CreateSystem("heartbeat-deleted-spec", store, FastNodeSettings(1));
             Discovery.Get(system).LoadServiceDiscovery("ravendb");
             await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
 
@@ -109,7 +113,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Heartbeat_should_keep_going_after_failed_writes()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("heartbeat-failure-spec", FastNodeSettings(store, 1));
+            using var system = CreateSystem("heartbeat-failure-spec", store, FastNodeSettings(1));
             var api = ControlledApi(store, system);
             api.FailNextPuts(3);
             CreateDiscovery(system, api);
@@ -123,8 +127,8 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Read_only_node_should_find_the_others_without_registering_itself()
         {
             using var store = NewDatabase();
-            using var member = CreateSystem("member-node", NodeSettings(store, 1));
-            using var client = CreateSystem("read-only-node", NodeSettings(store, 2) + "\nread-only = true");
+            using var member = CreateSystem("member-node", store, NodeSettings(1));
+            using var client = CreateSystem("read-only-node", store, NodeSettings(2) + "\nread-only = true");
             Discovery.Get(member).LoadServiceDiscovery("ravendb");
             var discovery = Discovery.Get(client).Default;
 
@@ -144,7 +148,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Shutdown_should_delete_the_document_only_after_the_write_in_flight()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("write-in-flight-node", NodeSettings(store, 1));
+            using var system = CreateSystem("write-in-flight-node", store, NodeSettings(1));
             var api = ControlledApi(store, system);
             api.HoldNextPut();
             CreateDiscovery(system, api);
@@ -165,33 +169,26 @@ namespace Akka.Discovery.RavenDb.Tests
         public void Default_method_should_load_RavenDbServiceDiscovery_without_connecting()
         {
             // Nothing listens on port 1: creating the discovery must not connect
-            using var system = CreateSystem("load-spec", """
-                urls = ["http://127.0.0.1:1"]
-                name = "Discovery"
-                """);
+            using var system = CreateSystem("load-spec", "http://127.0.0.1:1", "Discovery", "");
 
             Assert.IsType<RavenDbServiceDiscovery>(Discovery.Get(system).Default);
         }
 
         [Fact]
-        public void Missing_settings_should_fail_with_a_configuration_exception()
+        public void Invalid_settings_should_fail_with_a_configuration_exception()
         {
-            using var system = CreateSystem("invalid-spec", """name = "Discovery" """);
+            using var system = CreateSystem("invalid-spec", "http://127.0.0.1:1", "Discovery", "public-port = 0");
 
             var exception = Assert.ThrowsAny<Exception>(() => Discovery.Get(system).LoadServiceDiscovery("ravendb"));
 
             var cause = Assert.IsType<ConfigurationException>(exception.GetBaseException());
-            Assert.Contains("'urls'", cause.Message);
+            Assert.Contains("'public-port'", cause.Message);
         }
 
         [Fact]
         public async Task Lookup_should_return_no_targets_while_the_server_is_unreachable()
         {
-            using var system = CreateSystem("unreachable-spec", """
-                urls = ["http://127.0.0.1:1"]
-                name = "Discovery"
-                service-name = "shop"
-                """);
+            using var system = CreateSystem("unreachable-spec", "http://127.0.0.1:1", "Discovery", """service-name = "shop" """);
             var discovery = Discovery.Get(system).Default;
 
             var resolved = await discovery.Lookup(new Lookup("shop"), ResolveTimeout);
@@ -204,7 +201,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Lookup_should_resolve_the_host_port_and_IP_address_of_a_registered_node()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("resolve-spec", NodeSettings(store, 18558));
+            using var system = CreateSystem("resolve-spec", store, NodeSettings(18558));
             var discovery = Discovery.Get(system).Default;
 
             await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).Count == 1, "the node is registered");
@@ -219,9 +216,9 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Custom_method_should_read_its_own_section()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("custom-method-spec", $"""
+            using var system = CreateSystem("custom-method-spec", store, $"""
                 class = "Akka.Discovery.RavenDb.RavenDbServiceDiscovery, Akka.Discovery.RavenDb"
-                {NodeSettings(store, 18558, service: "orders")}
+                {NodeSettings(18558, service: "orders")}
                 """, method: "my-ravendb");
             var discovery = Discovery.Get(system).LoadServiceDiscovery("my-ravendb");
 
@@ -236,7 +233,7 @@ namespace Akka.Discovery.RavenDb.Tests
             try
             {
                 for (var port = 1; port <= 3; port++)
-                    systems.Add(CreateSystem($"node-{port}", NodeSettings(store, port)));
+                    systems.Add(CreateSystem($"node-{port}", store, NodeSettings(port)));
 
                 var discoveries = systems.Select(s => Discovery.Get(s).Default).ToList();
 
@@ -257,8 +254,8 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Shutdown_should_remove_the_document_of_the_node_at_once()
         {
             using var store = NewDatabase();
-            using var leaving = CreateSystem("leaving-node", NodeSettings(store, 1));
-            using var staying = CreateSystem("staying-node", NodeSettings(store, 2));
+            using var leaving = CreateSystem("leaving-node", store, NodeSettings(1));
+            using var staying = CreateSystem("staying-node", store, NodeSettings(2));
             var discovery = Discovery.Get(staying).Default;
             Discovery.Get(leaving).LoadServiceDiscovery("ravendb");
             await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([1, 2]), "both nodes are registered");
@@ -273,80 +270,30 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public void Discovery_without_any_connection_should_fail_with_a_configuration_exception()
+        public void Discovery_should_not_be_created_without_the_connection_of_the_persistence_plugin()
         {
-            using var system = CreateSystem("no-connection-spec", """service-name = "shop" """);
+            using var system = ActorSystem.Create("no-connection-spec", DiscoveryConfig("""service-name = "shop" """));
 
             var exception = Assert.ThrowsAny<Exception>(() => Discovery.Get(system).LoadServiceDiscovery("ravendb"));
 
             var cause = Assert.IsType<ConfigurationException>(exception.GetBaseException());
-            Assert.Contains("RavenDB discovery has no connection", cause.Message);
+            Assert.Equal("RavenDB discovery uses the connection of the RavenDB persistence plugin: configure 'akka.persistence.journal.ravendb'", cause.Message);
         }
 
         [Fact]
-        public async Task Discovery_with_its_own_connection_should_use_the_shared_store_of_that_connection()
+        public async Task Discovery_should_use_the_store_of_the_persistence_plugin()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("own-connection-spec", NodeSettings(store, 18558));
-            var discovery = Discovery.Get(system).Default;
+            using var system = CreateSystem("persistence-store-spec", store, NodeSettings(18558) + "\nread-only = true");
+            var persistenceStore = RavenDbPersistence.Get(system).Store;
 
-            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
+            // The first request also fetches the topology, so count from after it
+            await persistenceStore.Maintenance.SendAsync(new GetStatisticsOperation());
+            var requests = persistenceStore.GetRequestExecutor().NumberOfServerRequests;
 
-            // The discovery sent its requests through the registry's store for this connection
-            var shared = RavenDbStores.Get(system).GetStore(new RavenDbStoreSettings(store.Urls, store.Database));
-            Assert.True(shared.GetRequestExecutor().NumberOfServerRequests > 0);
-        }
+            await LookupPortsAsync(Discovery.Get(system).Default);
 
-        [Fact]
-        public async Task Discovery_with_a_store_name_should_use_that_store_and_ignore_its_own_connection()
-        {
-            using var store = NewDatabase();
-            using var system = CreateSystemWith("store-name-spec", """
-                store-name = "discovery"
-                urls = ["http://127.0.0.1:1"]
-                name = "unreachable"
-                service-name = "shop"
-                public-hostname = "127.0.0.1"
-                public-port = 18558
-                """, other: $$"""akka.ravendb.stores.discovery { urls = ["{{store.Urls[0]}}"], name = "{{store.Database}}" }""");
-            var discovery = Discovery.Get(system).Default;
-
-            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
-        }
-
-        [Fact]
-        public async Task Discovery_without_a_connection_should_use_the_default_store_and_never_dispose_a_store_of_the_application()
-        {
-            using var store = NewDatabase();
-            var disposed = false;
-            store.AfterDispose += (_, _) => disposed = true;
-            var system = CreateSystemWith("default-store-spec", """
-                service-name = "shop"
-                public-hostname = "127.0.0.1"
-                public-port = 18558
-                """, setup: new RavenDbStoresSetup().AddStore(RavenDbStoreSettings.DefaultStoreName, store));
-            var discovery = Discovery.Get(system).Default;
-
-            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([18558]), "the node is registered");
-
-            await system.Terminate();
-            Assert.False(disposed);
-        }
-
-        private static ActorSystem CreateSystemWith(string name, string discovery, string other = "", RavenDbStoresSetup? setup = null)
-        {
-            var config = ConfigurationFactory.ParseString($$"""
-                akka.discovery {
-                    method = ravendb
-                    ravendb {
-                        {{discovery}}
-                    }
-                }
-                {{other}}
-                """).WithFallback(RavenDbDiscoverySettings.DefaultConfiguration);
-
-            var bootstrap = BootstrapSetup.Create().WithConfig(config);
-            return ActorSystem.Create(name, setup is null ? ActorSystemSetup.Create(bootstrap) : bootstrap.And(setup));
+            Assert.True(persistenceStore.GetRequestExecutor().NumberOfServerRequests > requests);
         }
     }
 }

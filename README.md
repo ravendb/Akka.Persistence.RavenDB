@@ -252,8 +252,9 @@ and writes it again every `ttl-heartbeat-interval`. Each write sets the document
 and a lookup returns the nodes whose document has not expired. A node that shuts down gracefully deletes its document;
 a node that stops unexpectedly is no longer found `ttl` after its last write.
 
-The discovery connects through the [shared store](#shared-document-stores) named by `store-name`; otherwise through its own
-`urls` and `name`; otherwise through the default shared store.
+The discovery uses the database and the document store of the persistence plugin: the connection configured in
+`akka.persistence.journal.ravendb` (for example with `WithRavenDbPersistence`). The persistence plugin must be configured,
+even when the actor system uses no other part of it.
 
 Requirements:
   * The database must exist; discovery does not create it.
@@ -268,23 +269,20 @@ With _Akka.Hosting_, add the discovery method and Cluster Bootstrap with the sam
 
 ```csharp
 builder
-    .WithRavenDbDiscovery(new[] { "http://localhost:8080" }, "AkkaDiscovery", serviceName: "my-service")
+    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "AkkaStorage")
+    .WithRavenDbDiscovery(options => options.ServiceName = "my-service")
     .WithClusterBootstrap(options => options.ContactPointDiscovery.ServiceName = "my-service");
 ```
 
-With _HOCON_, set the discovery method and add `RavenDbDiscoverySettings.DefaultConfiguration` as a fallback:
+With _HOCON_, configure the persistence plugin, set the discovery method and add `RavenDbDiscoverySettings.DefaultConfiguration` as a fallback:
 
 ```hocon
 akka.discovery.method = ravendb
 
 akka.discovery.ravendb {
-    urls = ["http://localhost:8080"]
-    name = "AkkaDiscovery"
     service-name = "my-service"
-    #store-name = ""                          # a shared store; when set, urls, name and certificate-path are not used
     #public-hostname = ""                     # default: akka.remote.dot-netty.tcp.public-hostname, then the machine name
     #public-port = 8558
-    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
     #read-only = false                        # true: look up other nodes without registering this node
     #ttl = 90s                                # how long a node is found after its last successful write
     #ttl-heartbeat-interval = 30s             # at most half of ttl
