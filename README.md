@@ -309,6 +309,10 @@ The lease and the discovery always use the shared store and its database. The jo
 Otherwise each of them creates its own store, as in previous versions, and without `urls` and `name` connects to
 `http://localhost:8080` and the `AkkaStorage` database.
 
+**Upgrading:** an application that sets neither `urls` nor `name` for persistence stores its events in the `AkkaStorage` database on
+`http://localhost:8080`. Before configuring a shared store with another server or database, set `name = "AkkaStorage"` in the
+journal and snapshot store sections. Otherwise persistence uses the database of the shared store, and the existing events are not found.
+
 With _Akka.Hosting_ (package `Akka.RavenDB.Common.Hosting`):
 
 ```csharp
