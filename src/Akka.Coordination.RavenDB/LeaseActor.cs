@@ -119,10 +119,9 @@ namespace Akka.Coordination.RavenDb
                 }
             }
 
-            // The next tick comes at most one interval from now: when that is past the deadline, the lease ends now,
-            // a little early rather than after another owner may have taken it. The clock is read again: the failed write
-            // may have taken up to timeLeft
-            if (_validUntil - DateTime.UtcNow < _interval)
+            // The next tick comes one interval after this one, however long the write took: when that is past the deadline,
+            // the lease ends now, a little early rather than after another owner may have taken it
+            if (timeLeft < _interval)
                 Lose(new LeaseTimeoutException($"Lease [{LeaseName}] for [{OwnerName}] was not refreshed in time"));
         }
 
