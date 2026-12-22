@@ -136,20 +136,6 @@ namespace Akka.Discovery.RavenDb.Tests
             await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document after the failures");
         }
 
-        [Fact]
-        public async Task Read_only_node_should_find_the_others_without_registering_itself()
-        {
-            using var store = NewDatabase();
-            using var member = CreateSystem("member-node", store, NodeSettings(1));
-            using var client = CreateSystem("read-only-node", store, NodeSettings(2) + "\nread-only = true");
-            Discovery.Get(member).LoadServiceDiscovery("ravendb");
-            var discovery = Discovery.Get(client).Default;
-
-            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([1]), "the read-only node finds the member");
-
-            Assert.Null(await GetExpiresAtAsync(store, 2));
-        }
-
         // Creates the discovery of the default section the way Akka.NET does, but on the given api
         private static RavenDbServiceDiscovery CreateDiscovery(ActorSystem system, IRavenDbDiscoveryApi api)
             => new((ExtendedActorSystem)system, system.Settings.Config.GetConfig(RavenDbDiscoverySettings.ConfigPath), api);
@@ -297,7 +283,7 @@ namespace Akka.Discovery.RavenDb.Tests
         public async Task Discovery_should_use_the_shared_store()
         {
             using var store = NewDatabase();
-            using var system = CreateSystem("shared-store-spec", store, NodeSettings(18558) + "\nread-only = true");
+            using var system = CreateSystem("shared-store-spec", store, NodeSettings(18558));
             var sharedStore = RavenDbDocumentStore.Get(system).Store;
 
             // The first request also fetches the topology, so count from after it

@@ -249,8 +249,8 @@ for Cluster Bootstrap and other features that use Akka.Discovery.
 Each node stores a document (`akka/discovery/<service name>/<host>:<port>`) with its public host name and Akka.Management port,
 and writes it again every `ttl-heartbeat-interval`. Each write sets `ExpiresAt` in the document to the write time plus `ttl`,
 and a lookup returns the nodes whose document has not expired. A node that shuts down gracefully deletes its document;
-a node that stops unexpectedly is no longer found `ttl` after its last write, and the other nodes of the service (except those
-in `read-only` mode) then delete its document. When no node of the service is left, the document stays.
+a node that stops unexpectedly is no longer found `ttl` after its last write, and the other nodes of the service then delete
+its document. When no node of the service is left, the document stays until one starts again.
 The document expiration feature of RavenDB is not used and does not need to be enabled.
 
 The discovery uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
@@ -258,7 +258,9 @@ The discovery uses the [shared document store](#shared-document-store) of the ac
 
 Requirements:
   * The database must exist; discovery does not create it.
-  * The clocks of the nodes must be synchronized.
+  * The clocks of the nodes must be synchronized. A node whose clock is far ahead treats live nodes as expired and deletes their documents.
+  * Every application that uses this discovery method registers itself. An application that only looks up the nodes of a cluster
+    needs a `service-name` of its own, so that Cluster Bootstrap does not contact it.
   * `public-port` must be the Akka.Management HTTP port of the node.
   * When several nodes run on the same host, set `akka.management.cluster.bootstrap.contact-point.filter-on-fallback-port = false`;
     otherwise Cluster Bootstrap ignores the contact points whose port differs from its fallback port.
@@ -281,7 +283,6 @@ akka.discovery.ravendb {
     service-name = "my-service"
     #public-hostname = ""                     # default: akka.remote.dot-netty.tcp.public-hostname, then the machine name
     #public-port = 8558
-    #read-only = false                        # true: look up other nodes without registering this node
     #ttl = 90s                                # how long a node is found after its last successful write
     #ttl-heartbeat-interval = 30s             # at most half of ttl
     #operation-timeout = 10s                  # timeout of a single heartbeat
