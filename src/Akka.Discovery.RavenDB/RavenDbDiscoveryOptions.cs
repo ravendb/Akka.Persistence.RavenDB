@@ -32,12 +32,6 @@ namespace Akka.Discovery.RavenDb
         public bool IsDefaultPlugin { get; set; } = true;
 
         /// <summary>
-        /// When true, this node only looks up other nodes and does not register itself
-        /// (for example, a ClusterClient application outside the cluster).
-        /// </summary>
-        public bool? ReadOnly { get; set; }
-
-        /// <summary>
         /// The public host name or IP address of this node.
         /// </summary>
         public string? HostName { get; set; }
@@ -73,9 +67,6 @@ namespace Akka.Discovery.RavenDb
             var sb = new StringBuilder();
             sb.AppendLine($"akka.discovery.{ConfigPath} {{");
             sb.AppendLine($"class = {Class.AssemblyQualifiedName!.ToHocon()}");
-
-            if (ReadOnly is not null)
-                sb.AppendLine($"read-only = {ReadOnly.ToHocon()}");
 
             if (HostName is not null)
                 sb.AppendLine($"public-hostname = {HostName.ToHocon()}");

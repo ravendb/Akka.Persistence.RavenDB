@@ -21,7 +21,6 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             var settings = Create("");
 
-            Assert.False(settings.ReadOnly);
             Assert.Equal("default", settings.ServiceName);
             Assert.Equal(Dns.GetHostName(), settings.HostName);
             Assert.Equal(8558, settings.Port);
@@ -34,7 +33,6 @@ namespace Akka.Discovery.RavenDb.Tests
         public void Should_read_all_settings()
         {
             var settings = Create("""
-                read-only = true
                 public-hostname = "node-1.example.com"
                 public-port = 18558
                 service-name = "shop"
@@ -43,7 +41,6 @@ namespace Akka.Discovery.RavenDb.Tests
                 operation-timeout = 3s
                 """);
 
-            Assert.True(settings.ReadOnly);
             Assert.Equal("node-1.example.com", settings.HostName);
             Assert.Equal(18558, settings.Port);
             Assert.Equal("shop", settings.ServiceName);

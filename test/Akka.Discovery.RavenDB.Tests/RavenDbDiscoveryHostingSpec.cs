@@ -29,7 +29,6 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
             {
-                ReadOnly = true,
                 HostName = "node-1.shop",
                 Port = 18558,
                 ServiceName = "shop",
@@ -41,7 +40,6 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.ravendb.class")));
 
             var settings = ReadSettings(config);
-            Assert.True(settings.ReadOnly);
             Assert.Equal("node-1.shop", settings.HostName);
             Assert.Equal(18558, settings.Port);
             Assert.Equal("shop", settings.ServiceName);
@@ -58,7 +56,6 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("ravendb", config.GetString("akka.discovery.method"));
 
             var settings = ReadSettings(config);
-            Assert.False(settings.ReadOnly);
             Assert.Equal("default", settings.ServiceName);
             Assert.Equal(8558, settings.Port);
             Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);

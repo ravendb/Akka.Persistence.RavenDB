@@ -27,11 +27,6 @@ namespace Akka.Discovery.RavenDb
             => ConfigurationFactory.FromResource<RavenDbDiscoverySettings>("Akka.Discovery.RavenDb.reference.conf");
 
         /// <summary>
-        /// When true, this node only looks up other nodes and does not register itself.
-        /// </summary>
-        public bool ReadOnly { get; }
-
-        /// <summary>
         /// The service name of the cluster.
         /// </summary>
         public string ServiceName { get; }
@@ -62,7 +57,6 @@ namespace Akka.Discovery.RavenDb
         public TimeSpan OperationTimeout { get; }
 
         private RavenDbDiscoverySettings(
-            bool readOnly,
             string serviceName,
             string hostName,
             int port,
@@ -70,7 +64,6 @@ namespace Akka.Discovery.RavenDb
             TimeSpan ttlHeartbeatInterval,
             TimeSpan operationTimeout)
         {
-            ReadOnly = readOnly;
             ServiceName = serviceName;
             HostName = hostName;
             Port = port;
@@ -124,7 +117,6 @@ namespace Akka.Discovery.RavenDb
                 throw Invalid("operation-timeout", "must be greater than zero");
 
             return new RavenDbDiscoverySettings(
-                config.GetBoolean("read-only"),
                 serviceName,
                 hostName!,
                 port,
@@ -138,7 +130,7 @@ namespace Akka.Discovery.RavenDb
 
         /// <inheritdoc/>
         public override string ToString()
-            => $"RavenDbDiscoverySettings(ReadOnly: {ReadOnly}, ServiceName: {ServiceName}, HostName: {HostName}, Port: {Port}, " +
+            => $"RavenDbDiscoverySettings(ServiceName: {ServiceName}, HostName: {HostName}, Port: {Port}, " +
                $"Ttl: {Ttl}, TtlHeartbeatInterval: {TtlHeartbeatInterval}, " +
                $"OperationTimeout: {OperationTimeout})";
     }

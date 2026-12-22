@@ -31,8 +31,8 @@ namespace Akka.Discovery.RavenDb
         // Canceled when the node leaves or the actor system terminates: stops the heartbeat
         private readonly CancellationTokenSource _stopped = new();
 
-        // The heartbeat loop, the only writer of this node's document. Completed in read-only mode
-        private readonly Task _heartbeat = Task.CompletedTask;
+        // The heartbeat loop, the only writer of this node's document
+        private readonly Task _heartbeat;
 
         /// <summary>
         /// Creates the discovery from the section of a discovery method (called by Akka.NET).
@@ -50,12 +50,6 @@ namespace Akka.Discovery.RavenDb
             _api = api ?? new RavenDbDiscoveryApi(RavenDbDocumentStore.Get(system).Store, _settings);
 
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
-
-            if (_settings.ReadOnly) //TODO: remove this 
-            {
-                _log.Debug("Started RavenDB discovery in read-only mode: {0}", _settings);
-                return;
-            }
 
             // Task.Run: the first RavenDB call must not run on the thread that creates the discovery
             _heartbeat = Task.Run(HeartbeatAsync);
