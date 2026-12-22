@@ -4,7 +4,6 @@ using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Akka.RavenDb.Common;
-using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 
@@ -69,15 +68,12 @@ namespace Akka.Discovery.RavenDb.Tests
                 operation-timeout = 2s
                 """;
 
-        // The @expires of the node's document, or null when the document does not exist
+        // The ExpiresAt of the node's document, or null when the document does not exist
         private static async Task<DateTime?> GetExpiresAtAsync(IDocumentStore store, int port)
         {
             using var session = store.OpenAsyncSession();
             var member = await session.LoadAsync<DiscoveryMember>(DiscoveryMember.GetId("shop", "127.0.0.1", port));
-            if (member is null)
-                return null;
-
-            return DateTimeOffset.Parse((string)session.Advanced.GetMetadataFor(member)[Constants.Documents.Metadata.Expires]).UtcDateTime;
+            return member?.ExpiresAt;
         }
 
         [Fact]
@@ -107,6 +103,23 @@ namespace Akka.Discovery.RavenDb.Tests
             }
 
             await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document again");
+        }
+
+        [Fact]
+        public async Task Heartbeat_should_delete_the_document_of_a_crashed_node()
+        {
+            using var store = NewDatabase();
+            using (var session = store.OpenAsyncSession())
+            {
+                var crashed = new DiscoveryMember { ServiceName = "shop", Host = "127.0.0.1", Port = 2, ExpiresAt = DateTime.UtcNow.AddHours(-1) };
+                await session.StoreAsync(crashed, DiscoveryMember.GetId("shop", "127.0.0.1", 2));
+                await session.SaveChangesAsync();
+            }
+
+            using var system = CreateSystem("heartbeat-cleanup-spec", store, FastNodeSettings(1));
+            Discovery.Get(system).LoadServiceDiscovery("ravendb");
+
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 2) is null, "the heartbeat deletes the expired document");
         }
 
         [Fact]

@@ -12,7 +12,7 @@ namespace Akka.Discovery.RavenDb
 
     /// <summary>
     /// Service discovery on RavenDB: each node writes its own document every <c>ttl-heartbeat-interval</c>, with
-    /// <c>@expires</c> = now + <c>ttl</c>, and a lookup returns the nodes of the service whose document has not expired.
+    /// <c>ExpiresAt</c> = now + <c>ttl</c>, and a lookup returns the nodes of the service whose document has not expired.
     /// The documents are written through the shared RavenDB document store of the actor system (<see cref="RavenDbDocumentStore"/>).
     /// Akka.NET creates it from the <c>class</c> setting of the discovery method (by default <c>akka.discovery.ravendb</c>).
     /// Creating it never waits for RavenDB, so an unreachable server does not fail the actor system: a failed write is
@@ -51,7 +51,7 @@ namespace Akka.Discovery.RavenDb
 
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
 
-            if (_settings.ReadOnly)
+            if (_settings.ReadOnly) //TODO: remove this 
             {
                 _log.Debug("Started RavenDB discovery in read-only mode: {0}", _settings);
                 return;
@@ -90,7 +90,7 @@ namespace Akka.Discovery.RavenDb
             }
         }
 
-        // Writes this node's document at once, then every heartbeat interval, until the node stops.
+        // Writes this node's document and deletes the expired ones at once, then every heartbeat interval, until the node stops.
         // A failed write is not retried before the next interval: the document stays live until ttl after the last success
         private async Task HeartbeatAsync()
         {
@@ -103,6 +103,7 @@ namespace Akka.Discovery.RavenDb
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopped);
                     timeout.CancelAfter(_settings.OperationTimeout);
                     await _api.PutAsync(timeout.Token).ConfigureAwait(false);
+                    await _api.DeleteExpiredAsync(timeout.Token).ConfigureAwait(false);
                 }
                 catch (Exception) when (stopped.IsCancellationRequested)
                 {
@@ -110,7 +111,7 @@ namespace Akka.Discovery.RavenDb
                 }
                 catch (Exception e)
                 {
-                    _log.Warning(e, "Failed to write this node's discovery document, retrying in {0}", _settings.TtlHeartbeatInterval);
+                    _log.Warning(e, "Failed to write this node's discovery document or to delete the expired ones, retrying in {0}", _settings.TtlHeartbeatInterval);
                 }
 
                 try

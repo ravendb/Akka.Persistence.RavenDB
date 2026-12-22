@@ -4,7 +4,6 @@ namespace Akka.Discovery.RavenDb.Types
 {
     /// <summary>
     /// The document that registers one node of a service: <c>akka/discovery/{service}/{host}:{port}</c>.
-    /// Its <c>@expires</c> metadata says until when the node counts as live.
     /// </summary>
     internal sealed class DiscoveryMember
     {
@@ -27,6 +26,11 @@ namespace Akka.Discovery.RavenDb.Types
         /// The public Akka.Management HTTP port of the node.
         /// </summary>
         public int Port { get; set; }
+
+        /// <summary>
+        /// Until when (UTC) the node counts as live.
+        /// </summary>
+        public DateTime ExpiresAt { get; set; }
 
         /// <summary>
         /// The host as an IP address, or <c>null</c> when the host is a name.

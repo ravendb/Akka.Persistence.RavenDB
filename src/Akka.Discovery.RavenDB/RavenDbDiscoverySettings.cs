@@ -47,7 +47,7 @@ namespace Akka.Discovery.RavenDb
         public int Port { get; }
 
         /// <summary>
-        /// How long a node is found after its last successful heartbeat (its document's <c>@expires</c> = write time + ttl).
+        /// How long a node is found after its last successful heartbeat (its document's <c>ExpiresAt</c> = write time + ttl).
         /// </summary>
         public TimeSpan Ttl { get; }
 
@@ -57,7 +57,7 @@ namespace Akka.Discovery.RavenDb
         public TimeSpan TtlHeartbeatInterval { get; }
 
         /// <summary>
-        /// Timeout for a single RavenDB write.
+        /// Timeout for a single heartbeat: writing the node's document and deleting the expired ones.
         /// </summary>
         public TimeSpan OperationTimeout { get; }
 

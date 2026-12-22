@@ -247,17 +247,17 @@ The `Akka.Discovery.RavenDB` package provides an Akka.NET service discovery meth
 for Cluster Bootstrap and other features that use Akka.Discovery.
 
 Each node stores a document (`akka/discovery/<service name>/<host>:<port>`) with its public host name and Akka.Management port,
-and writes it again every `ttl-heartbeat-interval`. Each write sets the document's expiration (`@expires`) to the write time plus `ttl`,
+and writes it again every `ttl-heartbeat-interval`. Each write sets `ExpiresAt` in the document to the write time plus `ttl`,
 and a lookup returns the nodes whose document has not expired. A node that shuts down gracefully deletes its document;
-a node that stops unexpectedly is no longer found `ttl` after its last write.
+a node that stops unexpectedly is no longer found `ttl` after its last write, and the other nodes of the service (except those
+in `read-only` mode) then delete its document. When no node of the service is left, the document stays.
+The document expiration feature of RavenDB is not used and does not need to be enabled.
 
 The discovery uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
 (for example with `WithRavenDbStore`).
 
 Requirements:
   * The database must exist; discovery does not create it.
-  * Document expiration should be enabled on the database, so that expired documents are deleted. Lookups ignore expired documents
-    regardless. Note that a RavenDB server without a license accepts an expiration frequency of no less than 36 hours.
   * The clocks of the nodes must be synchronized.
   * `public-port` must be the Akka.Management HTTP port of the node.
   * When several nodes run on the same host, set `akka.management.cluster.bootstrap.contact-point.filter-on-fallback-port = false`;
@@ -284,7 +284,7 @@ akka.discovery.ravendb {
     #read-only = false                        # true: look up other nodes without registering this node
     #ttl = 90s                                # how long a node is found after its last successful write
     #ttl-heartbeat-interval = 30s             # at most half of ttl
-    #operation-timeout = 10s                  # timeout of a single write
+    #operation-timeout = 10s                  # timeout of a single heartbeat
 }
 
 akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
