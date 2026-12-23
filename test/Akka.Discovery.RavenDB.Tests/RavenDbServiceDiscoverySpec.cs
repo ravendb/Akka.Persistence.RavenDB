@@ -14,7 +14,6 @@ namespace Akka.Discovery.RavenDb.Tests
     /// </summary>
     public class RavenDbServiceDiscoverySpec : RavenDbTestBase
     {
-        private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
         private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
 
         // The discovery section, the shared connection and the defaults (which hold the "class" setting)
@@ -55,7 +54,7 @@ namespace Akka.Discovery.RavenDb.Tests
 
         private static async Task<IReadOnlyList<int>> LookupPortsAsync(ServiceDiscovery discovery, string service = "shop")
         {
-            var resolved = await discovery.Lookup(new Lookup(service), ResolveTimeout);
+            var resolved = await discovery.Lookup(new Lookup(service), WaitTimeout);
             return resolved.Addresses.Select(a => a.Port ?? 0).OrderBy(p => p).ToList();
         }
 
@@ -185,15 +184,14 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Lookup_should_return_no_targets_while_the_server_is_unreachable()
+        public async Task Lookup_should_throw_while_the_server_is_unreachable()
         {
             using var system = CreateSystem("unreachable-spec", "http://127.0.0.1:1", "Discovery", """service-name = "shop" """);
             var discovery = Discovery.Get(system).Default;
 
-            var resolved = await discovery.Lookup(new Lookup("shop"), ResolveTimeout);
+            var exception = await Assert.ThrowsAsync<AggregateException>(() => discovery.Lookup(new Lookup("shop"), WaitTimeout));
 
-            Assert.Equal("shop", resolved.ServiceName);
-            Assert.Empty(resolved.Addresses);
+            Assert.Contains("Failed to retrieve database topology", exception.Message);
         }
 
         [Fact]
@@ -205,7 +203,7 @@ namespace Akka.Discovery.RavenDb.Tests
 
             await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).Count == 1, "the node is registered");
 
-            var target = Assert.Single((await discovery.Lookup(new Lookup("shop"), ResolveTimeout)).Addresses);
+            var target = Assert.Single((await discovery.Lookup(new Lookup("shop"), WaitTimeout)).Addresses);
             Assert.Equal("127.0.0.1", target.Host);
             Assert.Equal(18558, target.Port);
             Assert.Equal(IPAddress.Loopback, target.Address);

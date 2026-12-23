@@ -130,7 +130,7 @@ namespace Akka.Discovery.RavenDb.Tests
         {
             var deadline = DateTime.UtcNow + WaitTimeout;
             ServiceDiscovery.Resolved resolved;
-            while ((resolved = await discovery.Lookup(new Lookup("shop"), TimeSpan.FromSeconds(3))).Addresses.IsEmpty)
+            while ((resolved = await discovery.Lookup(new Lookup("shop"), WaitTimeout)).Addresses.IsEmpty)
             {
                 if (DateTime.UtcNow > deadline)
                     throw new TimeoutException($"Timed out after {WaitTimeout} waiting for this node to register");

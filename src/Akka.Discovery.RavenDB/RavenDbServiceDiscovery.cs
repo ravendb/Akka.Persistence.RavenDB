@@ -16,7 +16,7 @@ namespace Akka.Discovery.RavenDb
     /// The documents are written through the shared RavenDB document store of the actor system (<see cref="RavenDbDocumentStore"/>).
     /// Akka.NET creates it from the <c>class</c> setting of the discovery method (by default <c>akka.discovery.ravendb</c>).
     /// Creating it never waits for RavenDB, so an unreachable server does not fail the actor system: a failed write is
-    /// tried again at the next heartbeat, and a failed lookup returns no targets.
+    /// tried again at the next heartbeat, and a failed lookup throws to its caller.
     /// </summary>
     public sealed class RavenDbServiceDiscovery : ServiceDiscovery
     {
@@ -62,26 +62,18 @@ namespace Akka.Discovery.RavenDb
 
         /// <summary>
         /// Returns the live nodes of the service: host, port and, when the host is an IP address, the address.
-        /// Returns no targets when the lookup fails or is canceled after <paramref name="resolveTimeout"/>.
+        /// Throws when the lookup fails or is canceled after <paramref name="resolveTimeout"/>.
         /// </summary>
         public override async Task<Resolved> Lookup(Lookup lookup, TimeSpan resolveTimeout)
         {
-            try
-            {
-                using var timeout = new CancellationTokenSource(resolveTimeout);
-                var members = await _api.GetLiveAsync(lookup.ServiceName, timeout.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(resolveTimeout);
+            var members = await _api.GetLiveAsync(lookup.ServiceName, timeout.Token).ConfigureAwait(false);
 
-                var targets = ImmutableList.CreateBuilder<ResolvedTarget>();
-                foreach (var member in members)
-                    targets.Add(new ResolvedTarget(member.Host, member.Port, member.GetAddress()));
+            var targets = ImmutableList.CreateBuilder<ResolvedTarget>();
+            foreach (var member in members)
+                targets.Add(new ResolvedTarget(member.Host, member.Port, member.GetAddress()));
 
-                return new Resolved(lookup.ServiceName, targets.ToImmutable());
-            }
-            catch (Exception e)
-            {
-                _log.Warning(e, "Failed to look up the nodes of service [{0}]", lookup.ServiceName);
-                return new Resolved(lookup.ServiceName, ImmutableList<ResolvedTarget>.Empty);
-            }
+            return new Resolved(lookup.ServiceName, targets.ToImmutable());
         }
 
         // Writes this node's document and deletes the expired ones at once, then every heartbeat interval, until the node stops.
