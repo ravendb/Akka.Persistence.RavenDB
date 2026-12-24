@@ -90,11 +90,11 @@ akka.persistence {
             #health-check-timeout = 5s
 
             # Http version for the RavenDB client to use in communication with the server
-            # default: 2.0
+            # default: 2.0, or the version of the shared store when the plugin uses it
             #http-version = "2.0"
 
             # Determines whether to compress the data sent in the client-server TCP communication
-            # default: false
+            # default: false, or the value of the shared store when the plugin uses it
             #disable-tcp-compression = false
         }
     }
@@ -134,11 +134,11 @@ akka.persistence {
             #health-check-timeout = 5s
 
             # Http version for the RavenDB client to use in communication with the server
-            # default: 2.0
+            # default: 2.0, or the version of the shared store when the plugin uses it
             #http-version = "2.0"
 
             # Determines whether to compress the data sent in the client-server TCP communication
-            # default: false
+            # default: false, or the value of the shared store when the plugin uses it
             #disable-tcp-compression = false
         }
     }
@@ -299,6 +299,8 @@ akka.ravendb {
     urls = ["http://localhost:8080"]
     name = "AkkaStorage"
     #certificate-path = "\\path\\to\\cert.pfx"  # password in the RAVEN_CERTIFICATE_PASSWORD env variable
+    #http-version = "1.1"             # default: the default of the RavenDB client
+    #disable-tcp-compression = true   # default: the default of the RavenDB client
 }
 ```
 
@@ -311,7 +313,8 @@ var setup = BootstrapSetup.Create().WithConfig(config).And(new RavenDbDocumentSt
 var system = ActorSystem.Create("my-system", setup);
 ```
 
-The application initializes this store, and disposes it after the actor system terminates.
+The application initializes this store, and disposes it after the actor system terminates. Its conventions are not changed, so pass a
+store to use conventions that have no setting in `akka.ravendb`.
 
 ### Document expiration
 
@@ -340,10 +343,11 @@ The journal and the snapshot store use the shared store in two cases:
   * Their configuration sets neither `urls` nor `name`: they use the database of the shared store.
   * Their configuration has the same connection settings as the shared store (URLs, certificate, `http-version` and
     `disable-tcp-compression`) and no `ModifyDocumentConventions`: they use the shared store with their own database.
+    An `http-version` or `disable-tcp-compression` that is not set follows the shared store.
 
 When `urls` or `name` is set and the second case does not apply, the journal or the snapshot store creates its own store.
-When neither is set, `http-version`, `disable-tcp-compression` and `ModifyDocumentConventions` must not differ from the shared store;
-otherwise the plugin fails to start.
+When neither is set, the plugin uses the conventions of the shared store. It fails to start when it sets `ModifyDocumentConventions`, or an
+`http-version` or `disable-tcp-compression` that differs from the shared store.
 
 A store created by the application must use `LoadBalanceBehavior.UseSessionContext`, no optimistic concurrency and the default
 collection names to be shared with persistence.

@@ -39,6 +39,17 @@ namespace Akka.RavenDb.Common.Tests
         }
 
         [Fact]
+        public void Configured_store_should_use_the_configured_conventions()
+        {
+            var system = CreateSystem($$"""akka.ravendb { urls = ["{{Url}}"], name = "Akka", http-version = "1.1", disable-tcp-compression = true }""");
+
+            var conventions = RavenDbDocumentStore.Get(system).Store.Conventions;
+
+            Assert.Equal(HttpVersion.Version11, conventions.HttpVersion);
+            Assert.True(conventions.DisableTcpCompression);
+        }
+
+        [Fact]
         public async Task Application_store_should_be_shared_and_never_disposed()
         {
             using var appStore = new DocumentStore { Urls = [Url], Database = "App" };
@@ -111,6 +122,7 @@ namespace Akka.RavenDb.Common.Tests
         [InlineData("akka.ravendb { urls = [], name = \"Akka\" }", "RavenDB setting 'akka.ravendb.urls' must contain at least one URL")]
         [InlineData("akka.ravendb { urls = [\"http://127.0.0.1:1\"] }", "RavenDB setting 'akka.ravendb.name' must be provided")]
         [InlineData("akka.ravendb { urls = [\"http://127.0.0.1:1\"], name = \" \" }", "RavenDB setting 'akka.ravendb.name' must be provided")]
+        [InlineData("akka.ravendb { urls = [\"http://127.0.0.1:1\"], name = \"Akka\", http-version = \"two\" }", "RavenDB setting 'akka.ravendb.http-version' must be a version, for example 1.1")]
         public void Invalid_connection_should_fail_with_a_configuration_exception(string config, string message)
         {
             var system = CreateSystem(config);

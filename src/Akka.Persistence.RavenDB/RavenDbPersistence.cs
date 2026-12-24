@@ -58,7 +58,7 @@ namespace Akka.Persistence.RavenDb
             {
                 if (configuration.HasSameConventionsAs(store) == false)
                     throw new ConfigurationException(
-                        "The http-version, disable-tcp-compression and ModifyDocumentConventions of a RavenDB persistence plugin apply only to its own store: set its urls and name");
+                        "A RavenDB persistence plugin without its own urls and name must not set ModifyDocumentConventions, or an http-version or disable-tcp-compression that differs from the shared store");
 
                 if (string.IsNullOrWhiteSpace(store.Database))
                     throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
