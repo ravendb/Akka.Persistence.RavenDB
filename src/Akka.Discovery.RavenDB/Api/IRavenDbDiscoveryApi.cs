@@ -8,8 +8,14 @@ namespace Akka.Discovery.RavenDb.Api
     internal interface IRavenDbDiscoveryApi
     {
         /// <summary>
-        /// Writes this node's document with <c>ExpiresAt</c> = now + ttl. Registers the node the first time and keeps it
-        /// alive afterwards; a document deleted by someone else is created again.
+        /// Enables document expiration on the database when it is disabled or not configured, so RavenDB deletes the
+        /// documents of nodes that stopped. An enabled configuration is kept.
+        /// </summary>
+        Task EnableExpirationAsync(CancellationToken token);
+
+        /// <summary>
+        /// Writes this node's document with <c>ExpiresAt</c> and <c>@expires</c> = now + ttl. Registers the node the
+        /// first time and keeps it alive afterwards; a document deleted by someone else is created again.
         /// </summary>
         Task PutAsync(CancellationToken token);
 
@@ -17,12 +23,6 @@ namespace Akka.Discovery.RavenDb.Api
         /// Returns the nodes of <paramref name="serviceName"/> whose document has not expired.
         /// </summary>
         Task<IReadOnlyList<DiscoveryMember>> GetLiveAsync(string serviceName, CancellationToken token);
-
-        /// <summary>
-        /// Deletes the expired documents of this node's service. A node that comes back at that moment writes its document
-        /// again in its next heartbeat.
-        /// </summary>
-        Task DeleteExpiredAsync(CancellationToken token);
 
         /// <summary>
         /// Deletes this node's document, so other nodes stop finding it before it expires.

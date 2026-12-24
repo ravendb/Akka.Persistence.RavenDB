@@ -52,6 +52,7 @@ namespace Akka.Discovery.RavenDb
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
 
             // Task.Run: the first RavenDB call must not run on the thread that creates the discovery
+            _ = Task.Run(EnableExpirationAsync);
             _heartbeat = Task.Run(HeartbeatAsync);
 
             // When the node leaves, delete its document so other nodes stop finding it at once
@@ -76,7 +77,21 @@ namespace Akka.Discovery.RavenDb
             return new Resolved(lookup.ServiceName, targets.ToImmutable());
         }
 
-        // Writes this node's document and deletes the expired ones at once, then every heartbeat interval, until the node stops.
+        // Lookups do not depend on document expiration, so a failure is only logged
+        private async Task EnableExpirationAsync()
+        {
+            try
+            {
+                await _api.EnableExpirationAsync(_stopped.Token).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                if (_stopped.IsCancellationRequested == false)
+                    _log.Warning(e, "Failed to enable document expiration. It is tried again when a node starts");
+            }
+        }
+
+        // Writes this node's document at once, then every heartbeat interval, until the node stops.
         // A failed write is not retried before the next interval: the document stays live until ttl after the last success
         private async Task HeartbeatAsync()
         {
@@ -89,7 +104,6 @@ namespace Akka.Discovery.RavenDb
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopped);
                     timeout.CancelAfter(_settings.OperationTimeout);
                     await _api.PutAsync(timeout.Token).ConfigureAwait(false);
-                    await _api.DeleteExpiredAsync(timeout.Token).ConfigureAwait(false);
                 }
                 catch (Exception) when (stopped.IsCancellationRequested)
                 {
@@ -97,7 +111,7 @@ namespace Akka.Discovery.RavenDb
                 }
                 catch (Exception e)
                 {
-                    _log.Warning(e, "Failed to write this node's discovery document or to delete the expired ones, retrying in {0}", _settings.TtlHeartbeatInterval);
+                    _log.Warning(e, "Failed to write this node's discovery document, retrying in {0}", _settings.TtlHeartbeatInterval);
                 }
 
                 try

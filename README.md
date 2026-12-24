@@ -192,28 +192,23 @@ When using _Akka.Hosting_, configure it through the `HealthCheckTimeout` propert
 Note:  
 When these health checks are used by a liveness probe, allow the application to complete its startup first  
 (for example, by configuring a Kubernetes `startupProbe`). Otherwise, the probe may restart the application while the plugin is still initializing.
+
 ## Lease
 
 The `Akka.Coordination.RavenDB` package provides an Akka.NET lease backed by RavenDB, for features that support a lease,
 such as Cluster Singleton and Cluster Sharding.
 
-Each lease is a compare-exchange value (`akka/lease/<lease name>`) that holds its owner. Writes are conditional on the
-value's index, so only one node can hold the lease. The owner refreshes the value every `heartbeat-interval`, and each write
-sets the value to expire `heartbeat-timeout` later. When the owner cannot refresh the value, it considers the lease lost
-before the value expires, at most one `heartbeat-interval` early.
-
-When the owner releases the lease, the value is deleted and another node can take the lease at once. When the owner stops
-without releasing it, RavenDB deletes the value after it expires, so another node can take the lease after `heartbeat-timeout`
-plus up to the server's compare-exchange expiration interval (`Cluster.CompareExchangeExpiredDeleteFrequencyInSec`, 60 seconds by default).
-
-The lease uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
-(for example with `WithRavenDbStore`).
+Each lease is a RavenDB compare-exchange value, so only one node can hold it. The owner refreshes the lease every `heartbeat-interval`:
+  * When the owner releases the lease, another node can take it at once.
+  * When the owner stops without releasing it, another node can take it after `heartbeat-timeout`, plus up to 60 seconds until RavenDB
+    deletes the expired value (the server setting `Cluster.CompareExchangeExpiredDeleteFrequencyInSec`).
+  * When the owner cannot refresh the lease, it considers the lease lost before the value expires.
 
 Requirements:
-  * The database must exist; the lease does not create it.
-  * The clocks of the nodes and of the RavenDB servers must be synchronized.
-  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`, so at least two more writes are tried before the owner considers the lease lost, and a single failed write never loses it.
-  * Lease names are compare-exchange keys: case-insensitive and limited to 512 bytes.
+  * A configured [shared document store](#shared-document-store), whose database exists.
+  * Synchronized clocks on the nodes and the RavenDB servers.
+  * `heartbeat-interval` must be less than a third of `heartbeat-timeout`.
+  * Lease names are case-insensitive and limited to 512 bytes, including the `akka/lease/` prefix.
 
 With _Akka.Hosting_, add the lease and pass the same options as the `LeaseImplementation` of the feature:
 
@@ -236,7 +231,7 @@ akka.cluster.singleton.use-lease = "akka.coordination.lease.ravendb"
 
 akka.coordination.lease.ravendb {
     #heartbeat-timeout = 120s
-    #heartbeat-interval = 12s                     # default: max(5s, heartbeat-timeout / 10)
+    #heartbeat-interval = 12s                 # default: max(5s, heartbeat-timeout / 10)
     #lease-operation-timeout = 15s
 }
 ```
@@ -246,24 +241,18 @@ akka.coordination.lease.ravendb {
 The `Akka.Discovery.RavenDB` package provides an Akka.NET service discovery method backed by RavenDB,
 for Cluster Bootstrap and other features that use Akka.Discovery.
 
-Each node stores a document (`akka/discovery/<service name>/<host>:<port>`) with its public host name and Akka.Management port,
-and writes it again every `ttl-heartbeat-interval`. Each write sets `ExpiresAt` in the document to the write time plus `ttl`,
-and a lookup returns the nodes whose document has not expired. A node that shuts down gracefully deletes its document;
-a node that stops unexpectedly is no longer found `ttl` after its last write, and the other nodes of the service then delete
-its document. When no node of the service is left, the document stays until one starts again.
-The document expiration feature of RavenDB is not used and does not need to be enabled.
-
-The discovery uses the [shared document store](#shared-document-store) of the actor system, configured in `akka.ravendb`
-(for example with `WithRavenDbStore`).
+Each node registers itself with a document that it renews every `ttl-heartbeat-interval`. A lookup returns the nodes whose
+registration has not expired:
+  * A node that shuts down gracefully is removed at once.
+  * A node that stops unexpectedly is no longer returned `ttl` after its last heartbeat.
 
 Requirements:
-  * The database must exist; discovery does not create it.
-  * The clocks of the nodes must be synchronized. A node whose clock is far ahead treats live nodes as expired and deletes their documents.
-  * Every application that uses this discovery method registers itself. An application that only looks up the nodes of a cluster
-    needs a `service-name` of its own, so that Cluster Bootstrap does not contact it.
+  * A configured [shared document store](#shared-document-store), whose database exists.
+  * Synchronized clocks on the nodes and the RavenDB servers.
   * `public-port` must be the Akka.Management HTTP port of the node.
-  * When several nodes run on the same host, set `akka.management.cluster.bootstrap.contact-point.filter-on-fallback-port = false`;
-    otherwise Cluster Bootstrap ignores the contact points whose port differs from its fallback port.
+  * An application that only looks up the nodes of a cluster needs a `service-name` of its own, because every application that uses
+    this discovery method also registers itself.
+  * When several nodes run on the same host, set `akka.management.cluster.bootstrap.contact-point.filter-on-fallback-port = false`.
 
 With _Akka.Hosting_, add the discovery method and Cluster Bootstrap with the same service name:
 
@@ -283,7 +272,7 @@ akka.discovery.ravendb {
     service-name = "my-service"
     #public-hostname = ""                     # default: akka.remote.dot-netty.tcp.public-hostname, then the machine name
     #public-port = 8558
-    #ttl = 90s                                # how long a node is found after its last successful write
+    #ttl = 90s                                # how long a node is found after its last heartbeat
     #ttl-heartbeat-interval = 30s             # at most half of ttl
     #operation-timeout = 10s                  # timeout of a single heartbeat
 }
@@ -291,35 +280,25 @@ akka.discovery.ravendb {
 akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
 ```
 
+### Document expiration
+
+RavenDB deletes the documents of stopped nodes with [document expiration](https://docs.ravendb.net/7.2/documents/document-expiration/client-api).
+When a node starts and expiration is not enabled on the database, the discovery enables it with a delete frequency of 36 hours.
+An enabled configuration is never changed.
+
+Expiration applies to every document in the database that has an `@expires` in its metadata, not only to the discovery documents.
+On a secured server, enabling it requires a certificate with database admin access. Without one, a warning is logged, and expiration
+must be enabled on the database manually.
+
 ## Shared document store
 
-The `Akka.RavenDB.Common` package holds one RavenDB document store per actor system, which the persistence plugin, the lease
-and the discovery share, so that they use one connection pool. The store comes from one of two places:
-  * The `akka.ravendb` configuration section. The store is created on first use, with the RavenDB default conventions and
-    `LoadBalanceBehavior.UseSessionContext`, and disposed when the actor system terminates.
-  * A store that the application creates and passes in. The application initializes it and disposes it after the actor system
-    terminates; the plugins never dispose it. The persistence plugin requires it to use `LoadBalanceBehavior.UseSessionContext`,
-    no optimistic concurrency and the default collection names.
-
-The lease and the discovery always use the shared store and its database. The journal and the snapshot store use the shared store:
-  * with the database of the shared store, when their section sets neither `urls` nor `name`;
-  * with their own database, when their URLs (`http://localhost:8080` when only `name` is set), certificate, `http-version` and
-    `disable-tcp-compression` are those of the shared store, they set no `ModifyDocumentConventions`, and the shared store meets the
-    requirements above. URLs are compared regardless of order, case and a trailing slash.
-
-Otherwise each of them creates its own store, as in previous versions, and without `urls` and `name` connects to
-`http://localhost:8080` and the `AkkaStorage` database.
-
-**Upgrading:** an application that sets neither `urls` nor `name` for persistence stores its events in the `AkkaStorage` database on
-`http://localhost:8080`. Before configuring a shared store with another server or database, set `name = "AkkaStorage"` in the
-journal and snapshot store sections. Otherwise persistence uses the database of the shared store, and the existing events are not found.
+The lease, the discovery and the persistence plugin can share one RavenDB document store per actor system
+(package `Akka.RavenDB.Common`). The lease and the discovery require it; for persistence it is optional.
 
 With _Akka.Hosting_ (package `Akka.RavenDB.Common.Hosting`):
 
 ```csharp
-builder
-    .WithRavenDbStore(new[] { "http://localhost:8080" }, "Cluster")         // or .WithRavenDbStore(documentStore)
-    .WithRavenDbPersistence(new[] { "http://localhost:8080" }, "Events");  // the same server: the shared store with the Events database
+builder.WithRavenDbStore(new[] { "http://localhost:8080" }, "AkkaStorage");
 ```
 
 With _HOCON_:
@@ -328,13 +307,34 @@ With _HOCON_:
 akka.ravendb {
     urls = ["http://localhost:8080"]
     name = "AkkaStorage"
-    #certificate-path = "\path\to\cert.pfx"   # password in the RAVEN_CERTIFICATE_PASSWORD env variable
+    #certificate-path = "\\path\\to\\cert.pfx"  # password in the RAVEN_CERTIFICATE_PASSWORD env variable
 }
 ```
 
-A store created by the application is passed in code with `RavenDbDocumentStoreSetup`:
+The store is created on first use and disposed when the actor system terminates.
+
+To share a store that the application created, pass it with `WithRavenDbStore(documentStore)`, or without _Akka.Hosting_:
 
 ```csharp
 var setup = BootstrapSetup.Create().WithConfig(config).And(new RavenDbDocumentStoreSetup(documentStore));
 var system = ActorSystem.Create("my-system", setup);
 ```
+
+The application initializes this store, and disposes it after the actor system terminates.
+
+### Persistence
+
+The journal and the snapshot store use the shared store in two cases:
+  * Their configuration sets neither `urls` nor `name`: they use the database of the shared store.
+  * Their configuration has the same connection settings as the shared store (URLs, certificate, `http-version` and
+    `disable-tcp-compression`) and no `ModifyDocumentConventions`: they use the shared store with their own database.
+
+When `urls` or `name` is set and the second case does not apply, the journal or the snapshot store creates its own store.
+When neither is set, `http-version`, `disable-tcp-compression` and `ModifyDocumentConventions` must not differ from the shared store;
+otherwise the plugin fails to start.
+
+A store created by the application must use `LoadBalanceBehavior.UseSessionContext`, no optimistic concurrency and the default
+collection names to be shared with persistence.
+
+**Upgrading:** persistence without `urls` and `name` used the `AkkaStorage` database on `http://localhost:8080`. With a shared store it uses
+the database of that store. To keep the existing events, set `name = "AkkaStorage"` in the journal and snapshot store sections.

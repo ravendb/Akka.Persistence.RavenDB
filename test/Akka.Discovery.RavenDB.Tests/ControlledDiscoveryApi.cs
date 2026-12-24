@@ -46,6 +46,8 @@ namespace Akka.Discovery.RavenDb.Tests
         /// </summary>
         public void FailNextPuts(int count) => Interlocked.Exchange(ref _putsToFail, count);
 
+        public Task EnableExpirationAsync(CancellationToken token) => _inner.EnableExpirationAsync(token);
+
         public async Task PutAsync(CancellationToken token)
         {
             if (Volatile.Read(ref _putsToFail) > 0)
@@ -77,8 +79,6 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         public Task<IReadOnlyList<DiscoveryMember>> GetLiveAsync(string serviceName, CancellationToken token) => _inner.GetLiveAsync(serviceName, token);
-
-        public Task DeleteExpiredAsync(CancellationToken token) => _inner.DeleteExpiredAsync(token);
 
         public Task DeleteAsync(CancellationToken token) => _inner.DeleteAsync(token);
     }

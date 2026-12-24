@@ -1,6 +1,9 @@
+using System.Globalization;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
+using Raven.Client;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Tests
@@ -29,12 +32,21 @@ namespace Akka.Discovery.RavenDb.Tests
             return await session.LoadAsync<DiscoveryMember>(id);
         }
 
-        // Stores a node document directly, with the given ExpiresAt
-        private static async Task StoreAsync(IDocumentStore store, string host, DateTime expiresAt, string service = "shop")
+        // The @expires metadata, by which RavenDB deletes the document
+        private static async Task<DateTime> ReadExpiresAsync(IDocumentStore store)
         {
             using var session = store.OpenAsyncSession();
-            var member = new DiscoveryMember { ServiceName = service, Host = host, Port = 8558, ExpiresAt = expiresAt };
-            await session.StoreAsync(member, DiscoveryMember.GetId(service, host, 8558));
+            var member = await session.LoadAsync<DiscoveryMember>(Id);
+            var expires = session.Advanced.GetMetadataFor(member).GetString(Constants.Documents.Metadata.Expires);
+            return DateTime.Parse(expires, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        }
+
+        // Stores a node document directly, with the given ExpiresAt
+        private static async Task StoreAsync(IDocumentStore store, string host, DateTime expiresAt)
+        {
+            using var session = store.OpenAsyncSession();
+            var member = new DiscoveryMember { ServiceName = "shop", Host = host, Port = 8558, ExpiresAt = expiresAt };
+            await session.StoreAsync(member, DiscoveryMember.GetId("shop", host, 8558));
             await session.SaveChangesAsync();
         }
 
@@ -61,6 +73,7 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal("node-1", stored.Host);
             Assert.Equal(8558, stored.Port);
             Assert.InRange(stored.ExpiresAt, before + Ttl, after + Ttl);
+            Assert.Equal(stored.ExpiresAt, await ReadExpiresAsync(store));
         }
 
         [Fact]
@@ -76,6 +89,7 @@ namespace Akka.Discovery.RavenDb.Tests
 
             var second = await LoadAsync(store);
             Assert.True(second!.ExpiresAt > first!.ExpiresAt, $"Expected {second.ExpiresAt:O} after {first.ExpiresAt:O}");
+            Assert.Equal(second.ExpiresAt, await ReadExpiresAsync(store));
         }
 
         [Theory]
@@ -138,24 +152,6 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public async Task DeleteExpired_should_delete_only_the_expired_nodes_of_the_service()
-        {
-            using var store = NewDatabase();
-            var now = DateTime.UtcNow;
-            await StoreAsync(store, "live", now.AddSeconds(30));
-            await StoreAsync(store, "expired-1", now.AddSeconds(-1));
-            await StoreAsync(store, "expired-2", now.AddHours(-1));
-            // Its ID starts with "akka/discovery/shop/", the prefix of service "shop"
-            await StoreAsync(store, "other", now.AddHours(-1), service: "shop/eu");
-
-            await CreateApi(store).DeleteExpiredAsync(CancellationToken.None);
-
-            using var session = store.OpenAsyncSession();
-            var left = await session.Advanced.LoadStartingWithAsync<DiscoveryMember>(DiscoveryMember.IdPrefix);
-            Assert.Equal(["live", "other"], left.Select(m => m.Host).OrderBy(h => h));
-        }
-
-        [Fact]
         public async Task GetLive_should_return_only_the_nodes_of_the_requested_service()
         {
             using var store = NewDatabase();
@@ -175,6 +171,32 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal(["a", "b"], shop.Select(m => m.Host).OrderBy(h => h));
             Assert.All(shop, m => Assert.Equal("shop", m.ServiceName));
             Assert.Equal("d", Assert.Single(orders).Host);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task EnableExpiration_should_enable_it_when_disabled_or_not_configured(bool configured)
+        {
+            using var store = NewDatabase();
+            if (configured)
+                await store.Maintenance.SendAsync(new ConfigureExpirationOperation(new ExpirationConfiguration { Disabled = true }));
+
+            await CreateApi(store).EnableExpirationAsync(CancellationToken.None);
+
+            Assert.Equal(new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 }, await GetExpirationAsync(store));
+        }
+
+        [Fact]
+        public async Task EnableExpiration_should_keep_an_enabled_configuration()
+        {
+            using var store = NewDatabase();
+            var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 48 * 60 * 60, MaxItemsToProcess = 1000 };
+            await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration));
+
+            await CreateApi(store).EnableExpirationAsync(CancellationToken.None);
+
+            Assert.Equal(configuration, await GetExpirationAsync(store));
         }
 
         [Fact]
@@ -213,7 +235,6 @@ namespace Akka.Discovery.RavenDb.Tests
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.PutAsync(cancelled.Token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetLiveAsync("shop", cancelled.Token));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.DeleteExpiredAsync(cancelled.Token));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.DeleteAsync(cancelled.Token));
         }
 
