@@ -12,8 +12,8 @@ namespace Akka.RavenDb.Common
     /// The one RavenDB document store that the plugins of an actor system share (persistence, lease and discovery).
     /// <para>
     /// The store is the application's, passed in <see cref="RavenDbDocumentStoreSetup"/> and never disposed here, or it is
-    /// created on first use from the <c>akka.ravendb</c> section (<c>urls</c>, <c>name</c>, <c>certificate-path</c>) and disposed
-    /// when the actor system terminates.
+    /// created on first use from the <c>akka.ravendb</c> section (<c>urls</c>, <c>name</c>, <c>certificate-path</c>, <c>http-version</c>,
+    /// <c>disable-tcp-compression</c>) and disposed when the actor system terminates.
     /// </para>
     /// </summary>
     public sealed class RavenDbDocumentStore : IExtension
@@ -64,7 +64,13 @@ namespace Akka.RavenDb.Common
 
             var certificatePath = section.GetString("certificate-path");
 
-            _store = new Lazy<DocumentStore>(() => CreateStore(urls, databaseName, certificatePath));
+            Version? httpVersion = null;
+            if (section.HasPath("http-version") && Version.TryParse(section.GetString("http-version"), out httpVersion) == false)
+                throw new ConfigurationException($"RavenDB setting '{ConfigPath}.http-version' must be a version, for example 1.1");
+
+            bool? disableTcpCompression = section.HasPath("disable-tcp-compression") ? section.GetBoolean("disable-tcp-compression") : null;
+
+            _store = new Lazy<DocumentStore>(() => CreateStore(urls, databaseName, certificatePath, httpVersion, disableTcpCompression));
             system.RegisterOnTermination(() =>
             {
                 if (_store.IsValueCreated)
@@ -141,7 +147,7 @@ namespace Akka.RavenDb.Common
             await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration), token).ConfigureAwait(false);
         }
 
-        private static DocumentStore CreateStore(string[] urls, string databaseName, string? certificatePath)
+        private static DocumentStore CreateStore(string[] urls, string databaseName, string? certificatePath, Version? httpVersion, bool? disableTcpCompression)
         {
             var store = new DocumentStore
             {
@@ -151,6 +157,13 @@ namespace Akka.RavenDb.Common
                     ? null
                     : new X509Certificate2(certificatePath, Environment.GetEnvironmentVariable(CertificatePasswordVariable))
             };
+
+            // The client's own defaults depend on the platform
+            if (httpVersion != null)
+                store.Conventions.HttpVersion = httpVersion;
+
+            if (disableTcpCompression != null)
+                store.Conventions.DisableTcpCompression = disableTcpCompression.Value;
 
             // The persistence plugin pins each persistent actor to one node with the session context
             store.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;

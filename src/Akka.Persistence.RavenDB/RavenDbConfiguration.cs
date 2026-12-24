@@ -33,6 +33,8 @@ namespace Akka.Persistence.RavenDb
         public readonly Action<DocumentConventions>? ModifyDocumentConventions;
 
         internal readonly bool SetsConnection;
+        private readonly bool _setsHttpVersion;
+        private readonly bool _setsDisableTcpCompression;
 
         /// <summary>
         /// Flag determining whether the database should be automatically initialized.
@@ -46,6 +48,9 @@ namespace Akka.Persistence.RavenDb
             Urls = config.HasPath("urls") ? config.GetStringList("urls").ToArray() : [DefaultUrl];
             CertificatePath = config.GetString("certificate-path");
             AutoInitialize = config.GetBoolean("auto-initialize", true);
+
+            _setsHttpVersion = config.HasPath("http-version");
+            _setsDisableTcpCompression = config.HasPath("disable-tcp-compression");
 
             var httpVersion = config.GetString("http-version", "2.0");
             //TODO stav: error gets swallowed in akka and doesn't bubble up
@@ -95,10 +100,11 @@ namespace Akka.Persistence.RavenDb
             return new HashSet<string>(Urls.Select(url => url.TrimEnd('/')), StringComparer.OrdinalIgnoreCase).SetEquals(store.Urls);
         }
 
+        // A setting that the plugin does not write follows the store
         internal bool HasSameConventionsAs(DocumentStore store)
         {
-            return HttpVersion == store.Conventions.HttpVersion &&
-                   DisableTcpCompression == store.Conventions.DisableTcpCompression &&
+            return (_setsHttpVersion == false || HttpVersion == store.Conventions.HttpVersion) &&
+                   (_setsDisableTcpCompression == false || DisableTcpCompression == store.Conventions.DisableTcpCompression) &&
                    ModifyDocumentConventions is null;
         }
 

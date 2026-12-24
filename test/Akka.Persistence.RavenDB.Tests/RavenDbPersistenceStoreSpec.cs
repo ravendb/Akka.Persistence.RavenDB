@@ -77,13 +77,30 @@ namespace Akka.Persistence.RavenDb.Tests
             AssertSnapshotStoreUsesItsOwnStore(system);
         }
 
-        [Fact]
-        public void Plugin_without_a_connection_should_not_ignore_its_own_conventions()
+        [Theory]
+        [InlineData("http-version = \"1.1\"")]
+        [InlineData("disable-tcp-compression = true")]
+        public void Plugin_without_a_connection_should_not_ignore_its_own_conventions(string section)
         {
-            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig("", "http-version = \"1.1\"", SharedConnection));
+            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig("", section, SharedConnection));
 
             var e = Assert.Throws<ConfigurationException>(() => new RavenDbStore(RavenDbPersistence.Get(system).SnapshotConfiguration, system));
-            Assert.Equal("The http-version, disable-tcp-compression and ModifyDocumentConventions of a RavenDB persistence plugin apply only to its own store: set its urls and name", e.Message);
+            Assert.Equal("A RavenDB persistence plugin without its own urls and name must not set ModifyDocumentConventions, or an http-version or disable-tcp-compression that differs from the shared store", e.Message);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(SameConnection)]
+        [InlineData("http-version = \"1.1\", disable-tcp-compression = true")]
+        [InlineData($"""{SameConnection}, http-version = "1.1", disable-tcp-compression = true""")]
+        public void Plugin_should_use_a_shared_store_with_other_conventions_than_the_defaults(string section)
+        {
+            var shared = $$"""akka.ravendb { {{SameConnection}}, http-version = "1.1", disable-tcp-compression = true }""";
+            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateConfig(section, section, shared));
+
+            using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
+
+            Assert.Same(RavenDbDocumentStore.Get(system).Store, journalStore.Instance);
         }
 
         [Fact]
