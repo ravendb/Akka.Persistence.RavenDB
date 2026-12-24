@@ -28,6 +28,9 @@ namespace Akka.RavenDb.Common
         /// </summary>
         public const string CertificatePasswordVariable = "RAVEN_CERTIFICATE_PASSWORD";
 
+        // Limits how long an unreachable RavenDB can delay the application start
+        private static readonly TimeSpan EnableExpirationTimeout = TimeSpan.FromSeconds(10);
+
         private readonly Lazy<DocumentStore>? _store;
         private readonly ILoggingAdapter _log;
 
@@ -95,7 +98,7 @@ namespace Akka.RavenDb.Common
         /// of nodes that stopped unexpectedly.
         /// <para>
         /// <c>WithRavenDbStore</c> of Akka.RavenDB.Common.Hosting calls this when the application starts. Without Akka.Hosting,
-        /// call it after creating the actor system. When RavenDB refuses it or is unreachable, a warning is logged and nothing is thrown.
+        /// call it after creating the actor system. When it fails or takes more than 10 seconds, a warning is logged and nothing is thrown.
         /// Does nothing when the store has no default database.
         /// </para>
         /// </summary>
@@ -110,17 +113,32 @@ namespace Akka.RavenDb.Common
 
             try
             {
-                if (await store.Maintenance.SendAsync(new IsExpirationEnabledOperation()).ConfigureAwait(false))
-                    return;
+                using var cts = new CancellationTokenSource();
+                var enable = EnableExpirationAsync(store, cts.Token);
 
-                // 36 hours is the shortest frequency that RavenDB accepts without a license
-                var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 };
-                await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration)).ConfigureAwait(false);
+                // The client's first topology request ignores the token, so the wait needs its own limit
+                if (await Task.WhenAny(enable, Task.Delay(EnableExpirationTimeout)).ConfigureAwait(false) != enable)
+                {
+                    cts.Cancel();
+                    throw new TimeoutException($"RavenDB did not answer within {EnableExpirationTimeout}");
+                }
+
+                await enable.ConfigureAwait(false);
             }
             catch (Exception e)
             {
                 _log.Warning(e, "Failed to enable document expiration on database {0}. Until it is enabled, the documents of discovery nodes that stopped unexpectedly are not deleted", store.Database);
             }
+        }
+
+        private static async Task EnableExpirationAsync(DocumentStore store, CancellationToken token)
+        {
+            if (await store.Maintenance.SendAsync(new IsExpirationEnabledOperation(), token).ConfigureAwait(false))
+                return;
+
+            // 36 hours is the shortest frequency that RavenDB accepts without a license
+            var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 };
+            await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration), token).ConfigureAwait(false);
         }
 
         private static DocumentStore CreateStore(string[] urls, string databaseName, string? certificatePath)

@@ -329,7 +329,7 @@ await RavenDbDocumentStore.Get(system).EnableExpirationAsync();
 
 Expiration applies to every document in the database that has an `@expires` in its metadata, not only to the discovery documents.
 On a secured server, enabling it requires a certificate with database admin access. The application start waits for the call; when it
-fails, a warning is logged and the start continues.
+fails or takes more than 10 seconds, a warning is logged and the start continues.
 
 The database must exist when the application starts. When the persistence plugin creates it (`auto-initialize`), the first start logs the
 warning, and expiration is enabled at the next start.

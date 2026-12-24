@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
@@ -64,6 +66,24 @@ namespace Akka.RavenDb.Common.Tests
             var marker = new Warning("spec", GetType(), "marker");
             system.EventStream.Publish(marker);
             Assert.Same(marker, inbox.Receive(TimeSpan.FromSeconds(5)));
+        }
+
+        [Fact]
+        public async Task EnableExpiration_should_stop_waiting_for_servers_that_do_not_answer()
+        {
+            // They accept connections and never answer. The client alone gives up after 15 seconds for each URL
+            using var first = new TcpListener(IPAddress.Loopback, 0);
+            using var second = new TcpListener(IPAddress.Loopback, 0);
+            first.Start();
+            second.Start();
+            var system = CreateSystem($$"""akka.ravendb { urls = ["http://{{first.LocalEndpoint}}", "http://{{second.LocalEndpoint}}"], name = "Akka" }""");
+            using var inbox = Inbox.Create(system);
+            system.EventStream.Subscribe(inbox.Receiver, typeof(Warning));
+
+            await RavenDbDocumentStore.Get(system).EnableExpirationAsync().WaitAsync(TimeSpan.FromSeconds(20));
+
+            var warning = Assert.IsAssignableFrom<Warning>(inbox.Receive(TimeSpan.FromSeconds(5)));
+            Assert.IsType<TimeoutException>(warning.Cause);
         }
 
         [Fact]
