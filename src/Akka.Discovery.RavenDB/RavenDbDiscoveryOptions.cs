@@ -57,7 +57,7 @@ namespace Akka.Discovery.RavenDb
         public TimeSpan? TtlHeartbeatInterval { get; set; }
 
         /// <summary>
-        /// Timeout for a single heartbeat: writing the node's document and deleting the expired ones.
+        /// Timeout for a single heartbeat.
         /// </summary>
         public TimeSpan? OperationTimeout { get; set; }
 

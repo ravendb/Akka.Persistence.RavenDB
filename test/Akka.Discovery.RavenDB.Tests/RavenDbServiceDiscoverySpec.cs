@@ -5,7 +5,6 @@ using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Akka.RavenDb.Common;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Operations;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -68,10 +67,10 @@ namespace Akka.Discovery.RavenDb.Tests
                 """;
 
         // The ExpiresAt of the node's document, or null when the document does not exist
-        private static async Task<DateTime?> GetExpiresAtAsync(IDocumentStore store, int port)
+        private static async Task<DateTime?> GetExpiresAtAsync(IDocumentStore store)
         {
             using var session = store.OpenAsyncSession();
-            var member = await session.LoadAsync<DiscoveryMember>(DiscoveryMember.GetId("shop", "127.0.0.1", port));
+            var member = await session.LoadAsync<DiscoveryMember>(DiscoveryMember.GetId("shop", "127.0.0.1", 1));
             return member?.ExpiresAt;
         }
 
@@ -81,10 +80,10 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             using var system = CreateSystem("heartbeat-spec", store, FastNodeSettings(1));
             Discovery.Get(system).LoadServiceDiscovery("ravendb");
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
-            var first = await GetExpiresAtAsync(store, 1);
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store) is not null, "the node is registered");
+            var first = await GetExpiresAtAsync(store);
 
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) > first, "the heartbeat writes the document again");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store) > first, "the heartbeat writes the document again");
         }
 
         [Fact]
@@ -93,7 +92,7 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             using var system = CreateSystem("heartbeat-deleted-spec", store, FastNodeSettings(1));
             Discovery.Get(system).LoadServiceDiscovery("ravendb");
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the node is registered");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store) is not null, "the node is registered");
 
             using (var session = store.OpenAsyncSession())
             {
@@ -101,24 +100,17 @@ namespace Akka.Discovery.RavenDb.Tests
                 await session.SaveChangesAsync();
             }
 
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document again");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store) is not null, "the heartbeat writes the document again");
         }
 
         [Fact]
-        public async Task Heartbeat_should_delete_the_document_of_a_crashed_node()
+        public async Task Discovery_should_enable_expiration()
         {
             using var store = NewDatabase();
-            using (var session = store.OpenAsyncSession())
-            {
-                var crashed = new DiscoveryMember { ServiceName = "shop", Host = "127.0.0.1", Port = 2, ExpiresAt = DateTime.UtcNow.AddHours(-1) };
-                await session.StoreAsync(crashed, DiscoveryMember.GetId("shop", "127.0.0.1", 2));
-                await session.SaveChangesAsync();
-            }
-
-            using var system = CreateSystem("heartbeat-cleanup-spec", store, FastNodeSettings(1));
+            using var system = CreateSystem("expiration-spec", store, NodeSettings(1));
             Discovery.Get(system).LoadServiceDiscovery("ravendb");
 
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 2) is null, "the heartbeat deletes the expired document");
+            await WaitUntilAsync(async () => await GetExpirationAsync(store) is { Disabled: false }, "the discovery enables expiration");
         }
 
         [Fact]
@@ -132,7 +124,7 @@ namespace Akka.Discovery.RavenDb.Tests
 
             // The first three writes fail, so the document can only come from a later heartbeat
             await api.PutsFailed.WaitAsync(WaitTimeout);
-            await WaitUntilAsync(async () => await GetExpiresAtAsync(store, 1) is not null, "the heartbeat writes the document after the failures");
+            await WaitUntilAsync(async () => await GetExpiresAtAsync(store) is not null, "the heartbeat writes the document after the failures");
         }
 
         // Creates the discovery of the default section the way Akka.NET does, but on the given api
@@ -160,7 +152,7 @@ namespace Akka.Discovery.RavenDb.Tests
             await terminated.WaitAsync(WaitTimeout);
             await api.PutFinished.WaitAsync(WaitTimeout);
 
-            Assert.Null(await GetExpiresAtAsync(store, 1));
+            Assert.Null(await GetExpiresAtAsync(store));
         }
 
         [Fact]
@@ -284,13 +276,16 @@ namespace Akka.Discovery.RavenDb.Tests
             using var system = CreateSystem("shared-store-spec", store, NodeSettings(18558));
             var sharedStore = RavenDbDocumentStore.Get(system).Store;
 
-            // The first request also fetches the topology, so count from after it
-            await sharedStore.Maintenance.SendAsync(new GetStatisticsOperation());
-            var requests = sharedStore.GetRequestExecutor().NumberOfServerRequests;
+            var queries = 0;
+            sharedStore.GetRequestExecutor().OnBeforeRequest += (_, request) =>
+            {
+                if (request.Url.Contains("/streams/docs"))
+                    Interlocked.Increment(ref queries);
+            };
 
             await LookupPortsAsync(Discovery.Get(system).Default);
 
-            Assert.True(sharedStore.GetRequestExecutor().NumberOfServerRequests > requests);
+            Assert.True(Volatile.Read(ref queries) > 0);
         }
     }
 }
