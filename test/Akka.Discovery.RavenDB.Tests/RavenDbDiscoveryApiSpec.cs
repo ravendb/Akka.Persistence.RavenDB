@@ -4,6 +4,7 @@ using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.Expiration;
+using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Tests
@@ -157,10 +158,10 @@ namespace Akka.Discovery.RavenDb.Tests
             using var store = NewDatabase();
             await CreateApi(store, host: "a").PutAsync(CancellationToken.None);
             await CreateApi(store, host: "b").PutAsync(CancellationToken.None);
-            // Its prefix "akka/discovery/shop2/" starts with "akka/discovery/shop" but must not match
             await CreateApi(store, host: "c", service: "shop2").PutAsync(CancellationToken.None);
             await CreateApi(store, host: "d", service: "orders").PutAsync(CancellationToken.None);
-            // Its IDs start with "akka/discovery/shop/", the prefix of service "shop"
+            // Service names are case-sensitive
+            await CreateApi(store, host: "f", service: "SHOP").PutAsync(CancellationToken.None);
             await CreateApi(store, host: "e", service: "shop/eu").PutAsync(CancellationToken.None);
             var client = CreateApi(store);
 
@@ -213,16 +214,20 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public async Task GetLive_should_return_all_nodes_without_a_page_limit()
+        public async Task GetLive_should_wait_until_the_index_has_the_latest_writes()
         {
             using var store = NewDatabase();
-            // More than the default page size of LoadStartingWith (25)
-            for (var port = 1; port <= 40; port++)
-                await CreateApi(store, host: "node", port: port).PutAsync(CancellationToken.None);
+            var client = CreateApi(store);
+            // The first lookup creates the index
+            Assert.Empty(await client.GetLiveAsync("shop", CancellationToken.None));
+            await store.Maintenance.SendAsync(new StopIndexingOperation());
+            await client.PutAsync(CancellationToken.None);
 
-            var members = await CreateApi(store).GetLiveAsync("shop", CancellationToken.None);
+            var lookup = client.GetLiveAsync("shop", CancellationToken.None);
+            Assert.NotSame(lookup, await Task.WhenAny(lookup, Task.Delay(500)));
+            await store.Maintenance.SendAsync(new StartIndexingOperation());
 
-            Assert.Equal(40, members.Count);
+            Assert.Equal("node-1", Assert.Single(await lookup).Host);
         }
 
         [Fact]

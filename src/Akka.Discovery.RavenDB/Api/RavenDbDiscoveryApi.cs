@@ -1,8 +1,7 @@
-using System.Runtime.CompilerServices;
 using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Commands;
+using Raven.Client.Documents.Linq;
 using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Documents.Session;
 
@@ -53,17 +52,16 @@ namespace Akka.Discovery.RavenDb.Api
         public async Task<IReadOnlyList<DiscoveryMember>> GetLiveAsync(string serviceName, CancellationToken token)
         {
             var now = DateTime.UtcNow;
-            var members = new List<DiscoveryMember>();
 
             using var session = _store.OpenAsyncSession();
 
-            await foreach (var result in StreamServiceAsync(session, serviceName, token).ConfigureAwait(false))
-            {
-                if (result.Document.ExpiresAt > now)
-                    members.Add(result.Document);
-            }
-
-            return members;
+            // Without waiting, an index that is behind the writes misses live nodes
+            return await session.Query<DiscoveryMember>()
+                .Customize(q => q.WaitForNonStaleResults())
+                .Where(m => m.ServiceName == serviceName, exact: true)
+                .Where(m => m.ExpiresAt > now)
+                .ToListAsync(token)
+                .ConfigureAwait(false);
         }
 
         public async Task DeleteAsync(CancellationToken token)
@@ -71,22 +69,6 @@ namespace Akka.Discovery.RavenDb.Api
             using var session = _store.OpenAsyncSession();
             session.Delete(_id);
             await session.SaveChangesAsync(token).ConfigureAwait(false);
-        }
-
-        private static async IAsyncEnumerable<StreamResult<DiscoveryMember>> StreamServiceAsync(IAsyncDocumentSession session, string serviceName,
-            [EnumeratorCancellation] CancellationToken token)
-        {
-            // Streaming has no page size limit, unlike LoadStartingWith
-            await using var results = await session.Advanced
-                .StreamAsync<DiscoveryMember>(startsWith: DiscoveryMember.GetServicePrefix(serviceName), token: token)
-                .ConfigureAwait(false);
-
-            while (await results.MoveNextAsync().ConfigureAwait(false))
-            {
-                // The prefix also matches services whose name continues after a '/' (for example "shop/eu" for "shop")
-                if (string.Equals(results.Current.Document.ServiceName, serviceName, StringComparison.Ordinal))
-                    yield return results.Current;
-            }
         }
     }
 }

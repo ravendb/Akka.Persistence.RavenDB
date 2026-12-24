@@ -279,7 +279,7 @@ namespace Akka.Discovery.RavenDb.Tests
             var queries = 0;
             sharedStore.GetRequestExecutor().OnBeforeRequest += (_, request) =>
             {
-                if (request.Url.Contains("/streams/docs"))
+                if (request.Url.Contains("/queries"))
                     Interlocked.Increment(ref queries);
             };
 

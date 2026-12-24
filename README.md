@@ -247,7 +247,7 @@ registration has not expired:
   * A node that stops unexpectedly is no longer returned `ttl` after its last heartbeat.
 
 Requirements:
-  * A configured [shared document store](#shared-document-store), whose database exists.
+  * A configured [shared document store](#shared-document-store), whose database exists and allows automatic indexes.
   * Synchronized clocks on the nodes and the RavenDB servers.
   * `public-port` must be the Akka.Management HTTP port of the node.
   * An application that only looks up the nodes of a cluster needs a `service-name` of its own, because every application that uses

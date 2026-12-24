@@ -8,11 +8,6 @@ namespace Akka.Discovery.RavenDb.Types
     internal sealed class DiscoveryMember
     {
         /// <summary>
-        /// The prefix of all discovery document IDs.
-        /// </summary>
-        public const string IdPrefix = "akka/discovery/";
-
-        /// <summary>
         /// The service name of the cluster.
         /// </summary>
         public string ServiceName { get; set; } = "";
@@ -38,14 +33,9 @@ namespace Akka.Discovery.RavenDb.Types
         public IPAddress? GetAddress() => IPAddress.TryParse(Host, out var address) ? address : null;
 
         /// <summary>
-        /// The prefix of the document IDs of all nodes of a service.
-        /// </summary>
-        public static string GetServicePrefix(string serviceName) => IdPrefix + serviceName + "/";
-
-        /// <summary>
         /// The document ID of a node.
         /// </summary>
-        public static string GetId(string serviceName, string host, int port) => $"{GetServicePrefix(serviceName)}{host}:{port}";
+        public static string GetId(string serviceName, string host, int port) => $"akka/discovery/{serviceName}/{host}:{port}";
 
         /// <inheritdoc/>
         public override string ToString() => $"DiscoveryMember(ServiceName: {ServiceName}, Host: {Host}, Port: {Port})";
