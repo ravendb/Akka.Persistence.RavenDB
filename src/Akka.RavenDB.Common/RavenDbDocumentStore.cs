@@ -1,7 +1,9 @@
 using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Configuration;
+using Akka.Event;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Http;
 
 namespace Akka.RavenDb.Common
@@ -27,9 +29,11 @@ namespace Akka.RavenDb.Common
         public const string CertificatePasswordVariable = "RAVEN_CERTIFICATE_PASSWORD";
 
         private readonly Lazy<DocumentStore>? _store;
+        private readonly ILoggingAdapter _log;
 
         internal RavenDbDocumentStore(ExtendedActorSystem system)
         {
+            _log = Logging.GetLogger(system, typeof(RavenDbDocumentStore));
             var config = system.Settings.Config;
             var setup = system.Settings.Setup.Get<RavenDbDocumentStoreSetup>();
             if (setup.HasValue)
@@ -84,6 +88,40 @@ namespace Akka.RavenDb.Common
         public DocumentStore Store
             => _store?.Value ?? throw new ConfigurationException(
                 $"RavenDB has no shared document store: configure '{ConfigPath}' or pass the store in {nameof(RavenDbDocumentStoreSetup)}");
+
+        /// <summary>
+        /// Enables document expiration on the default database of the store, with a delete frequency of 36 hours, when it is
+        /// disabled or not configured. An enabled configuration is kept. The discovery needs expiration to delete the documents
+        /// of nodes that stopped unexpectedly.
+        /// <para>
+        /// <c>WithRavenDbStore</c> of Akka.RavenDB.Common.Hosting calls this when the application starts. Without Akka.Hosting,
+        /// call it after creating the actor system. When RavenDB refuses it or is unreachable, a warning is logged and nothing is thrown.
+        /// Does nothing when the store has no default database.
+        /// </para>
+        /// </summary>
+        /// <exception cref="ConfigurationException">When no shared store is configured.</exception>
+        public async Task EnableExpirationAsync()
+        {
+            var store = Store;
+
+            // An application store may have no default database, when only persistence uses it with its own database
+            if (string.IsNullOrWhiteSpace(store.Database))
+                return;
+
+            try
+            {
+                if (await store.Maintenance.SendAsync(new IsExpirationEnabledOperation()).ConfigureAwait(false))
+                    return;
+
+                // 36 hours is the shortest frequency that RavenDB accepts without a license
+                var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 };
+                await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration)).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                _log.Warning(e, "Failed to enable document expiration on database {0}. Until it is enabled, the documents of discovery nodes that stopped unexpectedly are not deleted", store.Database);
+            }
+        }
 
         private static DocumentStore CreateStore(string[] urls, string databaseName, string? certificatePath)
         {

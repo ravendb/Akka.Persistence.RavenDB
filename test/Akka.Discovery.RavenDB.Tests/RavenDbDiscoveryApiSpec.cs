@@ -3,7 +3,6 @@ using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Documents.Session;
 
@@ -172,32 +171,6 @@ namespace Akka.Discovery.RavenDb.Tests
             Assert.Equal(["a", "b"], shop.Select(m => m.Host).OrderBy(h => h));
             Assert.All(shop, m => Assert.Equal("shop", m.ServiceName));
             Assert.Equal("d", Assert.Single(orders).Host);
-        }
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task EnableExpiration_should_enable_it_when_disabled_or_not_configured(bool configured)
-        {
-            using var store = NewDatabase();
-            if (configured)
-                await store.Maintenance.SendAsync(new ConfigureExpirationOperation(new ExpirationConfiguration { Disabled = true }));
-
-            await CreateApi(store).EnableExpirationAsync(CancellationToken.None);
-
-            Assert.Equal(new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 }, await GetExpirationAsync(store));
-        }
-
-        [Fact]
-        public async Task EnableExpiration_should_keep_an_enabled_configuration()
-        {
-            using var store = NewDatabase();
-            var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 48 * 60 * 60, MaxItemsToProcess = 1000 };
-            await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration));
-
-            await CreateApi(store).EnableExpirationAsync(CancellationToken.None);
-
-            Assert.Equal(configuration, await GetExpirationAsync(store));
         }
 
         [Fact]

@@ -4,7 +4,7 @@ using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Http;
 using Sparrow.Json;
 
-namespace Akka.Discovery.RavenDb.Api
+namespace Akka.RavenDb.Common
 {
     /// <summary>
     /// Returns whether document expiration is enabled on the database.

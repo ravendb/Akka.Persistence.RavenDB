@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using Akka.Actor;
 using Akka.Actor.Setup;
 using Akka.Configuration;
+using Akka.Event;
 using Akka.Hosting;
 using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,6 +47,23 @@ namespace Akka.RavenDb.Common.Tests
 
             await system.Terminate();
             Assert.False(appStore.WasDisposed);
+        }
+
+        [Fact]
+        public async Task EnableExpiration_should_skip_an_application_store_without_a_database()
+        {
+            using var appStore = new DocumentStore { Urls = [Url] };
+            appStore.Initialize();
+            var system = CreateSystem("", new RavenDbDocumentStoreSetup(appStore));
+            using var inbox = Inbox.Create(system);
+            system.EventStream.Subscribe(inbox.Receiver, typeof(Warning));
+
+            await RavenDbDocumentStore.Get(system).EnableExpirationAsync();
+
+            // The first warning is this one, so EnableExpirationAsync logged none
+            var marker = new Warning("spec", GetType(), "marker");
+            system.EventStream.Publish(marker);
+            Assert.Same(marker, inbox.Receive(TimeSpan.FromSeconds(5)));
         }
 
         [Fact]

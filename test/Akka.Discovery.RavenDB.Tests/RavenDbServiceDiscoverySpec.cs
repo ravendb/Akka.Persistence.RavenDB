@@ -104,16 +104,6 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         [Fact]
-        public async Task Discovery_should_enable_expiration()
-        {
-            using var store = NewDatabase();
-            using var system = CreateSystem("expiration-spec", store, NodeSettings(1));
-            Discovery.Get(system).LoadServiceDiscovery("ravendb");
-
-            await WaitUntilAsync(async () => await GetExpirationAsync(store) is { Disabled: false }, "the discovery enables expiration");
-        }
-
-        [Fact]
         public async Task Heartbeat_should_keep_going_after_failed_writes()
         {
             using var store = NewDatabase();
