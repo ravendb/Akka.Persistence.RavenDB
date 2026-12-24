@@ -1,7 +1,5 @@
 using Akka.Configuration;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Operations.Expiration;
-using Raven.Client.ServerWide.Operations;
 using Raven.Embedded;
 using Raven.TestDriver;
 
@@ -25,9 +23,6 @@ namespace Akka.Discovery.RavenDb.Tests
         }
 
         protected IDocumentStore NewDatabase() => GetDocumentStore();
-
-        protected static async Task<ExpirationConfiguration?> GetExpirationAsync(IDocumentStore store)
-            => (await store.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(store.Database))).Expiration;
 
         /// <summary>
         /// Discovery settings from <paramref name="settings"/> (HOCON) and the defaults.

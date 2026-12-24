@@ -52,7 +52,6 @@ namespace Akka.Discovery.RavenDb
             system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
 
             // Task.Run: the first RavenDB call must not run on the thread that creates the discovery
-            _ = Task.Run(EnableExpirationAsync);
             _heartbeat = Task.Run(HeartbeatAsync);
 
             // When the node leaves, delete its document so other nodes stop finding it at once
@@ -75,20 +74,6 @@ namespace Akka.Discovery.RavenDb
                 targets.Add(new ResolvedTarget(member.Host, member.Port, member.GetAddress()));
 
             return new Resolved(lookup.ServiceName, targets.ToImmutable());
-        }
-
-        // Lookups do not depend on document expiration, so a failure is only logged
-        private async Task EnableExpirationAsync()
-        {
-            try
-            {
-                await _api.EnableExpirationAsync(_stopped.Token).ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                if (_stopped.IsCancellationRequested == false)
-                    _log.Warning(e, "Failed to enable document expiration. It is tried again when a node starts");
-            }
         }
 
         // Writes this node's document at once, then every heartbeat interval, until the node stops.

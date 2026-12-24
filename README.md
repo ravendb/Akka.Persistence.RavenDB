@@ -249,6 +249,7 @@ registration has not expired:
 Requirements:
   * A configured [shared document store](#shared-document-store), whose database exists and allows automatic indexes.
   * Synchronized clocks on the nodes and the RavenDB servers.
+  * [Document expiration](#document-expiration) enabled on the database, to delete the documents of nodes that stopped unexpectedly.
   * `public-port` must be the Akka.Management HTTP port of the node.
   * An application that only looks up the nodes of a cluster needs a `service-name` of its own, because every application that uses
     this discovery method also registers itself.
@@ -279,16 +280,6 @@ akka.discovery.ravendb {
 
 akka.management.cluster.bootstrap.contact-point-discovery.service-name = "my-service"
 ```
-
-### Document expiration
-
-RavenDB deletes the documents of stopped nodes with [document expiration](https://docs.ravendb.net/7.2/documents/document-expiration/client-api).
-When a node starts and expiration is not enabled on the database, the discovery enables it with a delete frequency of 36 hours.
-An enabled configuration is never changed.
-
-Expiration applies to every document in the database that has an `@expires` in its metadata, not only to the discovery documents.
-On a secured server, enabling it requires a certificate with database admin access. Without one, a warning is logged, and expiration
-must be enabled on the database manually.
 
 ## Shared document store
 
@@ -321,6 +312,27 @@ var system = ActorSystem.Create("my-system", setup);
 ```
 
 The application initializes this store, and disposes it after the actor system terminates.
+
+### Document expiration
+
+When the application starts, `WithRavenDbStore` enables [document expiration](https://docs.ravendb.net/7.2/documents/document-expiration/client-api)
+on the default database of the shared store, whichever plugins use it. When expiration is disabled or not configured, it is enabled with a
+delete frequency of 36 hours. When it is already enabled, its configuration is not changed.
+The discovery needs it to delete the documents of nodes that stopped unexpectedly.
+
+With _Akka.Hosting_ and a store configured in _HOCON_, call `builder.WithRavenDbStore()` without arguments.
+Without _Akka.Hosting_, enable expiration after creating the actor system:
+
+```csharp
+await RavenDbDocumentStore.Get(system).EnableExpirationAsync();
+```
+
+Expiration applies to every document in the database that has an `@expires` in its metadata, not only to the discovery documents.
+On a secured server, enabling it requires a certificate with database admin access. The application start waits for the call; when it
+fails, a warning is logged and the start continues.
+
+The database must exist when the application starts. When the persistence plugin creates it (`auto-initialize`), the first start logs the
+warning, and expiration is enabled at the next start.
 
 ### Persistence
 

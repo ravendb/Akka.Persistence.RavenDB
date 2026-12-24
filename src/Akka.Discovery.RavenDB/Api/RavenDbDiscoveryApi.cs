@@ -2,7 +2,6 @@ using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Linq;
-using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Api
@@ -24,16 +23,6 @@ namespace Akka.Discovery.RavenDb.Api
             _ttl = settings.Ttl;
             _self = new DiscoveryMember { ServiceName = settings.ServiceName, Host = settings.HostName, Port = settings.Port };
             _id = DiscoveryMember.GetId(settings.ServiceName, settings.HostName, settings.Port);
-        }
-
-        public async Task EnableExpirationAsync(CancellationToken token)
-        {
-            if (await _store.Maintenance.SendAsync(new IsExpirationEnabledOperation(), token).ConfigureAwait(false))
-                return;
-
-            // 36 hours is the shortest frequency that RavenDB accepts without a license
-            var configuration = new ExpirationConfiguration { Disabled = false, DeleteFrequencyInSec = 36 * 60 * 60 };
-            await _store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration), token).ConfigureAwait(false);
         }
 
         public async Task PutAsync(CancellationToken token)

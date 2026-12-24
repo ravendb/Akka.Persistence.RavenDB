@@ -46,8 +46,6 @@ namespace Akka.Discovery.RavenDb.Tests
         /// </summary>
         public void FailNextPuts(int count) => Interlocked.Exchange(ref _putsToFail, count);
 
-        public Task EnableExpirationAsync(CancellationToken token) => _inner.EnableExpirationAsync(token);
-
         public async Task PutAsync(CancellationToken token)
         {
             if (Volatile.Read(ref _putsToFail) > 0)
