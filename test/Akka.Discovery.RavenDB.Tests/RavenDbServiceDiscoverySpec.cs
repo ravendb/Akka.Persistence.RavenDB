@@ -1,10 +1,13 @@
 using System.Net;
 using Akka.Actor;
+using Akka.Actor.Setup;
 using Akka.Configuration;
 using Akka.Discovery.RavenDb.Api;
 using Akka.Discovery.RavenDb.Types;
 using Akka.RavenDb.Common;
+using Newtonsoft.Json.Serialization;
 using Raven.Client.Documents;
+using Raven.Client.Json.Serialization.NewtonsoftJson;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -72,6 +75,24 @@ namespace Akka.Discovery.RavenDb.Tests
             using var session = store.OpenAsyncSession();
             var member = await session.LoadAsync<DiscoveryMember>(DiscoveryMember.GetId("shop", "127.0.0.1", 1));
             return member?.ExpiresAt;
+        }
+
+        [Fact]
+        public async Task Lookup_should_find_the_node_when_the_application_store_changes_the_field_names()
+        {
+            using var database = NewDatabase();
+            using var appStore = new DocumentStore { Urls = database.Urls, Database = database.Database };
+            appStore.Conventions.Serialization = new NewtonsoftJsonSerializationConventions
+            {
+                CustomizeJsonSerializer = serializer => serializer.ContractResolver = new CamelCasePropertyNamesContractResolver()
+            };
+            appStore.Initialize();
+            var setup = BootstrapSetup.Create().WithConfig(DiscoveryConfig(NodeSettings(1))).And(new RavenDbDocumentStoreSetup(appStore));
+            using var system = ActorSystem.Create("app-store-spec", setup);
+
+            var discovery = Discovery.Get(system).LoadServiceDiscovery("ravendb");
+
+            await WaitUntilAsync(async () => (await LookupPortsAsync(discovery)).SequenceEqual([1]), "the node finds itself");
         }
 
         [Fact]

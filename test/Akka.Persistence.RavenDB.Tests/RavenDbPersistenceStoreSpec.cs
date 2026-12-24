@@ -6,17 +6,17 @@ using Akka.Persistence.Query;
 using Akka.Persistence.RavenDb.Hosting;
 using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Query;
+using Akka.Persistence.TCK.Query;
 using Akka.RavenDb.Common;
 using Akka.RavenDb.Common.Hosting;
 using Akka.Streams;
 using Akka.Streams.Dsl;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Newtonsoft.Json.Serialization;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Conventions;
 using Raven.Client.Documents.Operations.Indexes;
-using Raven.Client.Documents.Session;
-using Raven.Client.Http;
+using Raven.Client.Json.Serialization.NewtonsoftJson;
 using Raven.Client.ServerWide.Operations;
 
 namespace Akka.Persistence.RavenDb.Tests
@@ -132,25 +132,13 @@ namespace Akka.Persistence.RavenDb.Tests
         public void Plugin_with_its_own_connection_should_use_the_shared_store_without_a_default_database()
         {
             using var appStore = new DocumentStore { Urls = [Url] };
-            appStore.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;
             appStore.Initialize();
 
-            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateSetup(appStore));
+            var setup = BootstrapSetup.Create().WithConfig(CreateConfig(SameConnection, SameConnection)).And(new RavenDbDocumentStoreSetup(appStore));
+            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), setup);
             using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
 
-            Assert.Same(appStore, journalStore.Instance);
-        }
-
-        [Fact]
-        public void Plugin_with_its_own_connection_should_use_its_own_store_when_the_shared_store_does_not_fit()
-        {
-            using var appStore = new DocumentStore { Urls = [Url], Database = "db" };
-            appStore.Initialize();
-
-            using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), CreateSetup(appStore));
-            using var journalStore = new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system);
-
-            Assert.NotSame(appStore, journalStore.Instance);
+            Assert.Same(RavenDbDocumentStore.Get(system).Store, journalStore.Instance);
         }
 
         [Fact]
@@ -164,31 +152,52 @@ namespace Akka.Persistence.RavenDb.Tests
             Assert.False(shared.WasDisposed);
         }
 
-        public static IEnumerable<object[]> UnusableStores()
+        [Fact]
+        public void Plugin_without_a_connection_should_fail_when_the_shared_store_has_no_database()
         {
-            yield return [(Action<DocumentStore>)(s => s.Database = null), "The shared RavenDB store must have a database to be used by the persistence plugin"];
-            yield return [(Action<DocumentStore>)(s => s.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.None),
-                "The shared RavenDB store must use LoadBalanceBehavior.UseSessionContext to be used by the persistence plugin"];
-            yield return [(Action<DocumentStore>)(s => s.Conventions.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes),
-                "The shared RavenDB store must not use optimistic concurrency to be used by the persistence plugin"];
-            yield return [(Action<DocumentStore>)(s => s.Conventions.FindCollectionName = type => type == typeof(Journal.Types.Event) ? "MyEvents" : DocumentConventions.DefaultGetCollectionName(type)),
-                "The shared RavenDB store must use the default collection name for Event to be used by the persistence plugin"];
-        }
-
-        [Theory]
-        [MemberData(nameof(UnusableStores))]
-        public void Shared_store_that_the_plugin_cannot_use_should_fail_with_a_configuration_exception(Action<DocumentStore> configure, string message)
-        {
-            using var appStore = new DocumentStore { Urls = [Url], Database = "db" };
-            appStore.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;
-            configure(appStore);
+            using var appStore = new DocumentStore { Urls = [Url] };
             appStore.Initialize();
 
             var setup = BootstrapSetup.Create().WithConfig(CreateConfig("", "")).And(new RavenDbDocumentStoreSetup(appStore));
             using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), setup);
 
             var e = Assert.Throws<ConfigurationException>(() => new RavenDbStore(RavenDbPersistence.Get(system).JournalConfiguration, system));
-            Assert.Equal(message, e.Message);
+            Assert.Equal("The shared RavenDB store must have a database to be used by the persistence plugin", e.Message);
+        }
+
+        [Fact]
+        public async Task Events_should_be_found_by_tag_when_the_application_store_changes_the_field_names()
+        {
+            var databaseName = $"{nameof(RavenDbPersistenceStoreSpec)}_{Guid.NewGuid():N}";
+            try
+            {
+                using var appStore = new DocumentStore { Urls = RavenDbFixture.Urls, Database = databaseName };
+                appStore.Conventions.Serialization = new NewtonsoftJsonSerializationConventions
+                {
+                    CustomizeJsonSerializer = serializer => serializer.ContractResolver = new CamelCasePropertyNamesContractResolver()
+                };
+                appStore.Initialize();
+
+                // The adapter tags the notes that contain a color
+                var journal = $$"""
+                                auto-initialize = on
+                                event-adapters.color-tagger = "{{typeof(ColorFruitTagger).FullName}}, {{typeof(ColorFruitTagger).Assembly.GetName().Name}}"
+                                event-adapter-bindings."System.String" = color-tagger
+                                """;
+                var config = CreateConfig(journal, "auto-initialize = on", "akka.persistence.query.ravendb.wait-for-non-stale = true");
+                var setup = BootstrapSetup.Create().WithConfig(config).And(new RavenDbDocumentStoreSetup(appStore));
+                using var system = ActorSystem.Create(nameof(RavenDbPersistenceStoreSpec), setup);
+
+                await system.ActorOf(Props.Create(() => new NotesActor("notes"))).Ask<Done>("a green apple", Timeout);
+
+                var readJournal = PersistenceQuery.Get(system).ReadJournalFor<RavenDbReadJournal>(RavenDbReadJournal.Identifier);
+                var events = await readJournal.CurrentEventsByTag("green", Offset.NoOffset()).RunWith(Sink.Seq<EventEnvelope>(), system.Materializer());
+                Assert.Equal(["a green apple"], events.Select(e => e.Event));
+            }
+            finally
+            {
+                TestDriverExtension.DeleteDatabase(databaseName);
+            }
         }
 
         [Fact]
@@ -302,11 +311,6 @@ namespace Akka.Persistence.RavenDb.Tests
             snapshotStore.Dispose();
             Assert.True(own.WasDisposed);
             Assert.False(shared.WasDisposed);
-        }
-
-        private static ActorSystemSetup CreateSetup(DocumentStore appStore)
-        {
-            return BootstrapSetup.Create().WithConfig(CreateConfig(SameConnection, SameConnection)).And(new RavenDbDocumentStoreSetup(appStore));
         }
 
         private static Config CreateConfig(string journalSection, string snapshotSection, string shared = "")

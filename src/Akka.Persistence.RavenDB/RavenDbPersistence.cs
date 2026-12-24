@@ -4,13 +4,11 @@ using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Journal.Types;
 using Akka.RavenDb.Common;
 using Raven.Client.Documents;
-using Raven.Client.Documents.Conventions;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.Indexes;
 using Raven.Client.Documents.Session;
 using Raven.Client.Exceptions;
 using Raven.Client.Exceptions.Database;
-using Raven.Client.Http;
 using Raven.Client.ServerWide.Commands;
 using Raven.Client.ServerWide.Operations;
 using Sparrow.Json;
@@ -23,7 +21,7 @@ namespace Akka.Persistence.RavenDb
         public DocumentStore Instance => _instance.Value;
         private readonly Lazy<DocumentStore> _instance;
 
-        // False for the shared store, which RavenDbDocumentStore or the application disposes
+        // False for the shared store, which RavenDbDocumentStore disposes
         private readonly bool _ownsStore = true;
 
         internal readonly string DatabaseName;
@@ -51,7 +49,7 @@ namespace Akka.Persistence.RavenDb
             if (configuration.SetsConnection)
             {
                 // Backward compatibility: a plugin with its own urls and name keeps its own store when it cannot use the shared one
-                if (configuration.IsOnServerOf(store) == false || GetSharedStoreError(store) != null)
+                if (configuration.IsOnServerOf(store) == false)
                     return;
             }
             else
@@ -63,37 +61,11 @@ namespace Akka.Persistence.RavenDb
                 if (string.IsNullOrWhiteSpace(store.Database))
                     throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
 
-                var error = GetSharedStoreError(store);
-                if (error != null)
-                    throw new ConfigurationException(error);
-
                 DatabaseName = store.Database;
             }
 
             _ownsStore = false;
             _instance = new Lazy<DocumentStore>(() => store);
-        }
-
-        private static readonly Type[] StoredTypes = [typeof(Journal.Types.Event), typeof(EventMetadata), typeof(UniqueActor), typeof(Snapshot.Types.Snapshot)];
-
-        private static string? GetSharedStoreError(DocumentStore store)
-        {
-            // The journal pins the requests of each persistence id to one node with SessionInfo.SetContext, which works only with this behavior
-            if (store.Conventions.LoadBalanceBehavior != LoadBalanceBehavior.UseSessionContext)
-                return $"The shared RavenDB store must use {nameof(LoadBalanceBehavior)}.{nameof(LoadBalanceBehavior.UseSessionContext)} to be used by the persistence plugin";
-
-            // The journal writes in cluster-wide transactions, which do not support optimistic concurrency
-            if (store.Conventions.OptimisticConcurrencyMode != OptimisticConcurrencyMode.None)
-                return "The shared RavenDB store must not use optimistic concurrency to be used by the persistence plugin";
-
-            // The document IDs and indexes of the plugin are built from the collection names, so other names would hide the stored data
-            foreach (var type in StoredTypes)
-            {
-                if (store.Conventions.FindCollectionName(type) != DocumentConventions.DefaultGetCollectionName(type))
-                    return $"The shared RavenDB store must use the default collection name for {type.Name} to be used by the persistence plugin";
-            }
-
-            return null;
         }
 
         internal static DocumentStore CreateStore(RavenDbConfiguration configuration)

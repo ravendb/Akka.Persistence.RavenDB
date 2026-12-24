@@ -4,7 +4,6 @@ using Akka.Discovery.RavenDb.Types;
 using Raven.Client;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.Indexes;
-using Raven.Client.Documents.Session;
 
 namespace Akka.Discovery.RavenDb.Tests
 {
@@ -90,28 +89,6 @@ namespace Akka.Discovery.RavenDb.Tests
             var second = await LoadAsync(store);
             Assert.True(second!.ExpiresAt > first!.ExpiresAt, $"Expected {second.ExpiresAt:O} after {first.ExpiresAt:O}");
             Assert.Equal(second.ExpiresAt, await ReadExpiresAsync(store));
-        }
-
-        [Theory]
-        [InlineData(OptimisticConcurrencyMode.Writes)]
-        [InlineData(OptimisticConcurrencyMode.WritesAndReads)]
-        public async Task Put_should_work_on_a_store_with_optimistic_concurrency(OptimisticConcurrencyMode mode)
-        {
-            using var database = NewDatabase();
-            using var store = new DocumentStore
-            {
-                Urls = database.Urls,
-                Database = database.Database,
-                Conventions = { OptimisticConcurrencyMode = mode }
-            }.Initialize();
-
-            var client = CreateApi(store);
-            await client.PutAsync(CancellationToken.None);
-
-            // The second put overwrites the document
-            await client.PutAsync(CancellationToken.None);
-
-            Assert.NotNull(await LoadAsync(store));
         }
 
         [Fact]
