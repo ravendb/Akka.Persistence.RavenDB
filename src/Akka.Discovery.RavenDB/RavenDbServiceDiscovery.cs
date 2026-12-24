@@ -1,0 +1,138 @@
+using System.Collections.Immutable;
+using Akka.Actor;
+using Akka.Configuration;
+using Akka.Discovery.RavenDb.Api;
+using Akka.Event;
+using Akka.RavenDb.Common;
+
+namespace Akka.Discovery.RavenDb
+{
+    // Inside Akka.Discovery, "Config" means the Akka.Discovery.Config namespace (the "config" discovery method)
+    using Config = Akka.Configuration.Config;
+
+    /// <summary>
+    /// Service discovery on RavenDB: each node writes its own document every <c>ttl-heartbeat-interval</c>, with
+    /// <c>ExpiresAt</c> = now + <c>ttl</c>, and a lookup returns the nodes of the service whose document has not expired.
+    /// The documents are written through the shared RavenDB document store of the actor system (<see cref="RavenDbDocumentStore"/>).
+    /// Akka.NET creates it from the <c>class</c> setting of the discovery method (by default <c>akka.discovery.ravendb</c>).
+    /// Creating it never waits for RavenDB, so an unreachable server does not fail the actor system: a failed write is
+    /// tried again at the next heartbeat, and a failed lookup throws to its caller.
+    /// </summary>
+    public sealed class RavenDbServiceDiscovery : ServiceDiscovery
+    {
+        // How long the shutdown task waits for this node's document to be deleted
+        // (less than the default timeout of the cluster-exiting phase, 10s)
+        private static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(5);
+
+        private readonly RavenDbDiscoverySettings _settings;
+        private readonly IRavenDbDiscoveryApi _api;
+        private readonly ILoggingAdapter _log;
+
+        // Canceled when the node leaves or the actor system terminates: stops the heartbeat
+        private readonly CancellationTokenSource _stopped = new();
+
+        // The heartbeat loop, the only writer of this node's document
+        private readonly Task _heartbeat;
+
+        /// <summary>
+        /// Creates the discovery from the section of a discovery method (called by Akka.NET).
+        /// </summary>
+        /// <exception cref="ConfigurationException">When a setting is missing or invalid.</exception>
+        public RavenDbServiceDiscovery(ExtendedActorSystem system, Config config) : this(system, config, api: null)
+        {
+        }
+
+        // The api is given by tests; otherwise it is created on the shared store
+        internal RavenDbServiceDiscovery(ExtendedActorSystem system, Config config, IRavenDbDiscoveryApi? api)
+        {
+            _log = Logging.GetLogger(system, typeof(RavenDbServiceDiscovery));
+            _settings = RavenDbDiscoverySettings.Create(system.Settings.Config, config);
+            _api = api ?? new RavenDbDiscoveryApi(RavenDbDocumentStore.Get(system).Store, _settings);
+
+            system.WhenTerminated.ContinueWith(_ => _stopped.Cancel(), TaskContinuationOptions.ExecuteSynchronously);
+
+            // Task.Run: the first RavenDB call must not run on the thread that creates the discovery
+            _heartbeat = Task.Run(HeartbeatAsync);
+
+            // When the node leaves, delete its document so other nodes stop finding it at once
+            CoordinatedShutdown.Get(system).AddTask(CoordinatedShutdown.PhaseClusterExiting, "remove-ravendb-discovery-member", RemoveAsync);
+
+            _log.Debug("Started RavenDB discovery: {0}", _settings);
+        }
+
+        /// <summary>
+        /// Returns the live nodes of the service: host, port and, when the host is an IP address, the address.
+        /// Throws when the lookup fails or is canceled after <paramref name="resolveTimeout"/>.
+        /// </summary>
+        public override async Task<Resolved> Lookup(Lookup lookup, TimeSpan resolveTimeout)
+        {
+            using var timeout = new CancellationTokenSource(resolveTimeout);
+            var members = await _api.GetLiveAsync(lookup.ServiceName, timeout.Token).ConfigureAwait(false);
+
+            var targets = ImmutableList.CreateBuilder<ResolvedTarget>();
+            foreach (var member in members)
+                targets.Add(new ResolvedTarget(member.Host, member.Port, member.GetAddress()));
+
+            return new Resolved(lookup.ServiceName, targets.ToImmutable());
+        }
+
+        // Writes this node's document at once, then every heartbeat interval, until the node stops.
+        // A failed write is not retried before the next interval: the document stays live until ttl after the last success
+        private async Task HeartbeatAsync()
+        {
+            var stopped = _stopped.Token;
+
+            while (stopped.IsCancellationRequested == false)
+            {
+                try
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopped);
+                    timeout.CancelAfter(_settings.OperationTimeout);
+                    await _api.PutAsync(timeout.Token).ConfigureAwait(false);
+                }
+                catch (Exception) when (stopped.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception e)
+                {
+                    _log.Warning(e, "Failed to write this node's discovery document, retrying in {0}", _settings.TtlHeartbeatInterval);
+                }
+
+                try
+                {
+                    await Task.Delay(_settings.TtlHeartbeatInterval, stopped).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        }
+
+        // The CoordinatedShutdown task: stops the heartbeat, waits for it, then deletes this node's document within
+        // RemoveTimeout. A document that is not deleted (RavenDB unreachable) expires after the ttl, like the document
+        // of a crashed node
+        private async Task<Done> RemoveAsync()
+        {
+            _stopped.Cancel();
+
+            try
+            {
+                // The heartbeat is the only writer: once it ended, no write is sent after the delete
+                await _heartbeat.ConfigureAwait(false);
+
+                using var timeout = new CancellationTokenSource(RemoveTimeout);
+                await _api.DeleteAsync(timeout.Token).ConfigureAwait(false);
+
+                _log.Debug("Removed this node's discovery document");
+            }
+            catch (Exception e)
+            {
+                _log.Warning(e, "Failed to remove this node's discovery document within {0}; it expires after the ttl", RemoveTimeout);
+            }
+
+            return Done.Instance;
+        }
+    }
+}

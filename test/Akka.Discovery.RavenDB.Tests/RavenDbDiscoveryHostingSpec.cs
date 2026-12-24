@@ -1,0 +1,146 @@
+using Akka.Actor;
+using Akka.Hosting;
+using Akka.RavenDb.Common.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Akka.Discovery.RavenDb.Tests
+{
+    using Config = Akka.Configuration.Config;
+
+    public class RavenDbDiscoveryHostingSpec : RavenDbTestBase
+    {
+        private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(15);
+
+        private static Config HostingConfig(Action<AkkaConfigurationBuilder> configure)
+        {
+            var builder = new AkkaConfigurationBuilder(new ServiceCollection(), "test");
+            configure(builder);
+            Assert.True(builder.Configuration.HasValue);
+            return builder.Configuration.Value;
+        }
+
+        // Reads the settings the way RavenDbServiceDiscovery does, so the test checks the HOCON keys too
+        private static RavenDbDiscoverySettings ReadSettings(Config config, string method = "ravendb")
+            => RavenDbDiscoverySettings.Create(config, config.GetConfig($"akka.discovery.{method}"));
+
+        [Fact]
+        public void Options_should_be_written_to_the_discovery_section()
+        {
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
+            {
+                HostName = "node-1.shop",
+                Port = 18558,
+                ServiceName = "shop",
+                Ttl = TimeSpan.FromMinutes(5),
+                TtlHeartbeatInterval = TimeSpan.FromSeconds(20),
+                OperationTimeout = TimeSpan.FromSeconds(7)
+            }));
+
+            Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.ravendb.class")));
+
+            var settings = ReadSettings(config);
+            Assert.Equal("node-1.shop", settings.HostName);
+            Assert.Equal(18558, settings.Port);
+            Assert.Equal("shop", settings.ServiceName);
+            Assert.Equal(TimeSpan.FromMinutes(5), settings.Ttl);
+            Assert.Equal(TimeSpan.FromSeconds(20), settings.TtlHeartbeatInterval);
+            Assert.Equal(TimeSpan.FromSeconds(7), settings.OperationTimeout);
+        }
+
+        [Fact]
+        public void Unset_options_should_keep_the_defaults()
+        {
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions()));
+
+            Assert.Equal("ravendb", config.GetString("akka.discovery.method"));
+
+            var settings = ReadSettings(config);
+            Assert.Equal("default", settings.ServiceName);
+            Assert.Equal(8558, settings.Port);
+            Assert.Equal(TimeSpan.FromSeconds(90), settings.Ttl);
+            Assert.Equal(TimeSpan.FromSeconds(30), settings.TtlHeartbeatInterval);
+            Assert.Equal(TimeSpan.FromSeconds(10), settings.OperationTimeout);
+        }
+
+        [Fact]
+        public void Configure_action_should_set_the_options()
+        {
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(options => options.ServiceName = "shop"));
+
+            Assert.Equal("shop", ReadSettings(config).ServiceName);
+        }
+
+        [Fact]
+        public void Custom_config_path_should_write_its_own_section_and_method()
+        {
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions
+            {
+                ConfigPath = "my-ravendb",
+                ServiceName = "shop"
+            }));
+
+            Assert.Equal("my-ravendb", config.GetString("akka.discovery.method"));
+            Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.my-ravendb.class")));
+            Assert.Equal("shop", ReadSettings(config, "my-ravendb").ServiceName);
+        }
+
+        [Fact]
+        public void Not_default_plugin_should_not_set_the_discovery_method()
+        {
+            var config = HostingConfig(builder => builder.WithRavenDbDiscovery(new RavenDbDiscoveryOptions { IsDefaultPlugin = false }));
+
+            Assert.False(config.HasPath("akka.discovery.method"));
+            Assert.Equal(typeof(RavenDbServiceDiscovery), Type.GetType(config.GetString("akka.discovery.ravendb.class")));
+        }
+
+        [Theory]
+        [InlineData("ravendb")]
+        [InlineData("my-ravendb")]
+        public async Task Discovery_configured_with_hosting_should_find_this_node(string configPath)
+        {
+            using var store = NewDatabase();
+            using var host = new HostBuilder()
+                .ConfigureServices(services => services.AddAkka("hosting-discovery-spec", builder => builder
+                    .WithRavenDbStore(store.Urls, store.Database)
+                    .WithRavenDbDiscovery(new RavenDbDiscoveryOptions
+                    {
+                        ConfigPath = configPath,
+                        ServiceName = "shop",
+                        HostName = "127.0.0.1",
+                        Port = 18558
+                    })))
+                .Build();
+            await host.StartAsync();
+
+            try
+            {
+                // The default discovery method is the one Cluster Bootstrap uses
+                var system = host.Services.GetRequiredService<ActorSystem>();
+                await AssertFindsThisNodeAsync(Assert.IsType<RavenDbServiceDiscovery>(Discovery.Get(system).Default));
+            }
+            finally
+            {
+                await host.StopAsync();
+            }
+        }
+
+        // The node registers in the background, so the first lookups may be empty
+        private static async Task AssertFindsThisNodeAsync(ServiceDiscovery discovery)
+        {
+            var deadline = DateTime.UtcNow + WaitTimeout;
+            ServiceDiscovery.Resolved resolved;
+            while ((resolved = await discovery.Lookup(new Lookup("shop"), WaitTimeout)).Addresses.IsEmpty)
+            {
+                if (DateTime.UtcNow > deadline)
+                    throw new TimeoutException($"Timed out after {WaitTimeout} waiting for this node to register");
+
+                await Task.Delay(200);
+            }
+
+            var target = Assert.Single(resolved.Addresses);
+            Assert.Equal("127.0.0.1", target.Host);
+            Assert.Equal(18558, target.Port);
+        }
+    }
+}

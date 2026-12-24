@@ -21,7 +21,7 @@ public class AllEvents : ContinuousQuery<TimeoutChange>
 
     protected override async Task QueryAsync()
     {
-        using var session = Ravendb.Store.Instance.OpenAsyncSession();
+        using var session = Ravendb.Store.OpenAsyncSession();
         var q = session.Advanced.AsyncDocumentQuery<Journal.Types.Event>(nameof(Journal.EventsByTagAndChangeVector));
         q = _offset.ApplyOffset(q);
         using var cts = Ravendb.Store.GetReadCancellationTokenSource();

@@ -25,7 +25,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
             _configuration = configuration;
             _serialization = Context.System.Serialization;
             _journalRef = Persistence.Instance.Apply(Context.System).JournalFor("");
-            _store = new RavenDbStore(_configuration);
+            _store = new RavenDbStore(_configuration, Context.System);
         }
 
         public async Task<object> Initialize()
@@ -70,6 +70,13 @@ namespace Akka.Persistence.RavenDb.Snapshot
                     Context.Stop(Self);
                     break;
 
+                // Answer health checks right away: a stashed one would wait for the whole initialization,
+                // and would never be answered if it fails
+                case CheckSnapshotStoreHealth _:
+                    Sender.Tell(new SnapshotStoreHealthCheckResponse(new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
+                        $"RavenDB snapshot store is still initializing database '{_store.DatabaseName}'")));
+                    break;
+
                 default:
                     // By default, stash all received messages while we're waiting for the
                     // Initialize method.
@@ -77,6 +84,12 @@ namespace Akka.Persistence.RavenDb.Snapshot
                     break;
             }
             return true;
+        }
+
+        public override async Task<PersistenceHealthCheckResult> CheckHealthAsync(CancellationToken cancellationToken = default)
+        {
+            var circuitBreakerResult = await base.CheckHealthAsync(cancellationToken).ConfigureAwait(false);
+            return await _store.CheckHealthAsync(circuitBreakerResult, cancellationToken).ConfigureAwait(false);
         }
 
         protected override void PostStop()
@@ -92,7 +105,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
             // TODO: add API to scan backwards !!
             // or create an index
 
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(persistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -120,7 +133,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
 
         protected override async Task SaveAsync(SnapshotMetadata metadata, object snapshot, CancellationToken cancellationToken)
         {
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(metadata.PersistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -143,7 +156,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
         protected override async Task DeleteAsync(SnapshotMetadata metadata, CancellationToken cancellationToken)
         {
             var id = GetSnapshotId(metadata);
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             session.Advanced.SessionInfo.SetContext(metadata.PersistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);
 
@@ -159,7 +172,7 @@ namespace Akka.Persistence.RavenDb.Snapshot
         protected override async Task DeleteAsync(string persistenceId, SnapshotSelectionCriteria criteria, CancellationToken cancellationToken)
         {
             //TODO delete by prefix (upto)
-            using var session = _store.Instance.OpenAsyncSession();
+            using var session = _store.OpenAsyncSession();
             using var readCts = _store.GetReadCancellationTokenSource(timeout: null, cancellationToken);
             session.Advanced.SessionInfo.SetContext(persistenceId);
             session.Advanced.SetTransactionMode(TransactionMode.ClusterWide);

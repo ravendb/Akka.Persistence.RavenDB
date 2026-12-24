@@ -26,7 +26,7 @@ public abstract class ContinuousQuery<TChange, TInput> where TChange : DatabaseC
         try
         {
             var mre = new AsyncManualResetEvent(false);
-            var changes = Ravendb.Store.Instance.Changes(Ravendb.Store.Configuration.Name);
+            var changes = Ravendb.Store.Instance.Changes(Ravendb.Store.DatabaseName);
             await changes.EnsureConnectedNow().ConfigureAwait(false);
 
             var observable = Subscribe(changes);

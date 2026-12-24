@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Akka.Coordination.RavenDB</PackageId>
+    <Product>Akka Coordination for RavenDB</Product>
+    <Title>Akka Coordination for RavenDB</Title>
+    <Description>RavenDB lease implementation for Akka.NET Coordination</Description>
+
+    <OutputType>Library</OutputType>
+    <TargetFramework>netstandard2.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\CommonAssemblyInfo.cs" Link="Properties\CommonAssemblyInfo.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="reference.conf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Akka.Coordination" />
+    <PackageReference Include="Akka.Hosting" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="RavenDB.Client" />
+    <PackageReference Include="Raven.CodeAnalysis" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Akka.RavenDB.Common\Akka.RavenDb.Common.csproj" />
+  </ItemGroup>
+
+  <!-- The assembly is signed only on Windows (Directory.Build.props), so the friend reference needs the key only there -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Akka.Coordination.RavenDb.Tests" Condition="'$(SignAssembly)' != 'true'" />
+    <InternalsVisibleTo Include="Akka.Coordination.RavenDb.Tests" Condition="'$(SignAssembly)' == 'true'" Key="00240000048000009400000006020000002400005253413100040000010001001d42c2f2c01020d3f6fb09fad9b4cec72e6835c981a15ba969e0e72a19d72d8b7158553e93fe2baea3e7f58f38acddc07ded2f150212bd98d4aac3c81f746a3df770ba5b2d1ab0783a642537d25e02148564623baed9b1f1be9efd1365ed98ac6af58df7aca63c9096260af0e184030a3e9628ee9758828c41f516924402d1e2" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,7 @@
 ﻿using Akka.Actor;
 using Akka.Configuration;
+using Akka.RavenDb.Common;
+using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
 using Raven.Client.Http;
 using System.Security.Cryptography.X509Certificates;
@@ -8,16 +10,31 @@ namespace Akka.Persistence.RavenDb
 {
     public abstract class RavenDbConfiguration
     {
-        public const string CertificatePasswordVariable = "RAVEN_CERTIFICATE_PASSWORD";
+        public const string CertificatePasswordVariable = RavenDbDocumentStore.CertificatePasswordVariable;
 
+        private const string DefaultUrl = "http://localhost:8080";
+        private const string DefaultName = "AkkaStorage";
+
+        /// <summary>
+        /// The database of the plugin; a plugin whose section sets neither <c>urls</c> nor <c>name</c> works on the database of the shared store (<see cref="RavenDbDocumentStore"/>).
+        /// </summary>
         public readonly string Name;
+
+        /// <summary>
+        /// The URLs of the plugin; a plugin whose section sets neither <c>urls</c> nor <c>name</c> connects through the shared store (<see cref="RavenDbDocumentStore"/>).
+        /// </summary>
         public readonly string[] Urls;
         public readonly string CertificatePath;
         public readonly X509Certificate2? Certificate;
         public readonly Version? HttpVersion;
         public readonly bool DisableTcpCompression;
         public readonly TimeSpan SaveChangesTimeout;
+        public readonly TimeSpan HealthCheckTimeout;
         public readonly Action<DocumentConventions>? ModifyDocumentConventions;
+
+        internal readonly bool SetsConnection;
+        private readonly bool _setsHttpVersion;
+        private readonly bool _setsDisableTcpCompression;
 
         /// <summary>
         /// Flag determining whether the database should be automatically initialized.
@@ -26,10 +43,14 @@ namespace Akka.Persistence.RavenDb
 
         protected RavenDbConfiguration(Config config, ActorSystem system)
         {
-            Name = config.GetString("name") ?? throw new ArgumentException("name must be provided");
-            Urls = config.GetStringList("urls")?.ToArray() ?? throw new ArgumentException("urls must be provided");
+            SetsConnection = config.HasPath("urls") || config.HasPath("name");
+            Name = config.GetString("name", DefaultName);
+            Urls = config.HasPath("urls") ? config.GetStringList("urls").ToArray() : [DefaultUrl];
             CertificatePath = config.GetString("certificate-path");
             AutoInitialize = config.GetBoolean("auto-initialize", true);
+
+            _setsHttpVersion = config.HasPath("http-version");
+            _setsDisableTcpCompression = config.HasPath("disable-tcp-compression");
 
             var httpVersion = config.GetString("http-version", "2.0");
             //TODO stav: error gets swallowed in akka and doesn't bubble up
@@ -37,6 +58,7 @@ namespace Akka.Persistence.RavenDb
             
             DisableTcpCompression = config.GetBoolean("disable-tcp-compression");
             SaveChangesTimeout = config.GetTimeSpan("save-changes-timeout", TimeSpan.FromSeconds(30));
+            HealthCheckTimeout = config.GetTimeSpan("health-check-timeout", TimeSpan.FromSeconds(5));
 
             var setup = GetSetup(system);
 
@@ -63,6 +85,28 @@ namespace Akka.Persistence.RavenDb
         }
 
         protected abstract RavenDbSetup GetSetup(ActorSystem system);
+
+        // True when the store connects as this plugin would: same servers, certificate and conventions, any database
+        internal bool IsOnServerOf(DocumentStore store)
+        {
+            return HasSameUrlsAs(store) &&
+                   Certificate?.Thumbprint == store.Certificate?.Thumbprint &&
+                   HasSameConventionsAs(store);
+        }
+
+        // The client trims a trailing slash from the store URLs; their order and case do not matter
+        private bool HasSameUrlsAs(DocumentStore store)
+        {
+            return new HashSet<string>(Urls.Select(url => url.TrimEnd('/')), StringComparer.OrdinalIgnoreCase).SetEquals(store.Urls);
+        }
+
+        // A setting that the plugin does not write follows the store
+        internal bool HasSameConventionsAs(DocumentStore store)
+        {
+            return (_setsHttpVersion == false || HttpVersion == store.Conventions.HttpVersion) &&
+                   (_setsDisableTcpCompression == false || DisableTcpCompression == store.Conventions.DisableTcpCompression) &&
+                   ModifyDocumentConventions is null;
+        }
 
         public DocumentConventions ToDocumentConventions()
         {

@@ -2,8 +2,11 @@
 using Akka.Configuration;
 using Akka.Persistence.RavenDb.Journal;
 using Akka.Persistence.RavenDb.Journal.Types;
+using Akka.RavenDb.Common;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.Indexes;
+using Raven.Client.Documents.Session;
 using Raven.Client.Exceptions;
 using Raven.Client.Exceptions.Database;
 using Raven.Client.ServerWide.Commands;
@@ -18,26 +21,70 @@ namespace Akka.Persistence.RavenDb
         public DocumentStore Instance => _instance.Value;
         private readonly Lazy<DocumentStore> _instance;
 
+        // False for the shared store, which RavenDbDocumentStore disposes
+        private readonly bool _ownsStore = true;
+
+        internal readonly string DatabaseName;
+
         public RavenDbStore(RavenDbConfiguration configuration)
         {
             Configuration = configuration;
-            _instance = new Lazy<DocumentStore>(GetStore);
+            DatabaseName = configuration.Name;
+            _instance = new Lazy<DocumentStore>(() => CreateStore(Configuration));
         }
 
-        private DocumentStore GetStore()
+        /// <summary>
+        /// Uses the shared store of the actor system (<see cref="RavenDbDocumentStore"/>) when the plugin configures no connection
+        /// of its own (neither <c>urls</c> nor <c>name</c>), or its own database on the server of the shared store; otherwise creates its own store.
+        /// </summary>
+        /// <exception cref="ConfigurationException">When the shared store cannot be used by the persistence plugin.</exception>
+        public RavenDbStore(RavenDbConfiguration configuration, ActorSystem system) : this(configuration)
+        {
+            var shared = RavenDbDocumentStore.Get(system);
+            if (shared.IsConfigured == false)
+                return;
+
+            var store = shared.Store;
+
+            if (configuration.SetsConnection)
+            {
+                // Backward compatibility: a plugin with its own urls and name keeps its own store when it cannot use the shared one
+                if (configuration.IsOnServerOf(store) == false)
+                    return;
+            }
+            else
+            {
+                if (configuration.HasSameConventionsAs(store) == false)
+                    throw new ConfigurationException(
+                        "A RavenDB persistence plugin without its own urls and name must not set ModifyDocumentConventions, or an http-version or disable-tcp-compression that differs from the shared store");
+
+                if (string.IsNullOrWhiteSpace(store.Database))
+                    throw new ConfigurationException("The shared RavenDB store must have a database to be used by the persistence plugin");
+
+                DatabaseName = store.Database;
+            }
+
+            _ownsStore = false;
+            _instance = new Lazy<DocumentStore>(() => store);
+        }
+
+        internal static DocumentStore CreateStore(RavenDbConfiguration configuration)
         {
             var store = new DocumentStore
             {
-                Urls = Configuration.Urls,
-                Certificate = Configuration.Certificate,
-                Conventions = Configuration.ToDocumentConventions(),
-                Database = Configuration.Name,
+                Urls = configuration.Urls,
+                Certificate = configuration.Certificate,
+                Conventions = configuration.ToDocumentConventions(),
+                Database = configuration.Name,
             };
             
             store.Initialize();
 
             return store;
         }
+
+        // The store may be the shared store, whose default database is not the plugin's
+        internal IAsyncDocumentSession OpenAsyncSession() => Instance.OpenAsyncSession(DatabaseName);
 
         private readonly CancellationTokenSource _stopTokenSource = new CancellationTokenSource();
 
@@ -79,17 +126,17 @@ namespace Akka.Persistence.RavenDb
                 try
                 {
                     var record =
-                        await Instance.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(Configuration.Name),
+                        await Instance.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(DatabaseName),
                             token: cts.Token).ConfigureAwait(false);
                     if (record != null)
                         return new Status.Success(NotUsed.Instance);
 
                     var res = await Instance.Maintenance.Server.SendAsync(new CreateDatabaseOperation(builder =>
-                        builder.Regular(Configuration.Name).WithReplicationFactor(1)), cts.Token).ConfigureAwait(false);
+                        builder.Regular(DatabaseName).WithReplicationFactor(1)), cts.Token).ConfigureAwait(false);
 
                     using (var context = JsonOperationContext.ShortTermSingleUse())
                     {
-                        await Instance.GetRequestExecutor(Configuration.Name)
+                        await Instance.GetRequestExecutor(DatabaseName)
                             .ExecuteAsync(new WaitForRaftIndexCommand(res.RaftCommandIndex), context, token: cts.Token).ConfigureAwait(false);
                     }
 
@@ -139,10 +186,10 @@ namespace Akka.Persistence.RavenDb
                 try
                 {
                     var db = await Instance.Maintenance.Server.SendAsync(
-                        new GetDatabaseRecordOperation(Configuration.Name), cts.Token).ConfigureAwait(false);
+                        new GetDatabaseRecordOperation(DatabaseName), cts.Token).ConfigureAwait(false);
                     if (db != null)
                     {
-                        var res1 = await Instance.Maintenance.SendAsync(new GetIndexNamesOperation(0, int.MaxValue),
+                        var res1 = await Instance.Maintenance.ForDatabase(DatabaseName).SendAsync(new GetIndexNamesOperation(0, int.MaxValue),
                             cts.Token).ConfigureAwait(false);
                         if (res1.Contains(nameof(EventsByTagAndChangeVector)) &&
                             res1.Contains(nameof(ActorsByChangeVector)))
@@ -150,8 +197,8 @@ namespace Akka.Persistence.RavenDb
                             return new Status.Success(NotUsed.Instance);
                         }
 
-                        await new EventsByTagAndChangeVector().ExecuteAsync(Instance, token: cts.Token).ConfigureAwait(false);
-                        await new ActorsByChangeVector().ExecuteAsync(Instance, token: cts.Token).ConfigureAwait(false);
+                        await new EventsByTagAndChangeVector().ExecuteAsync(Instance, database: DatabaseName, token: cts.Token).ConfigureAwait(false);
+                        await new ActorsByChangeVector().ExecuteAsync(Instance, database: DatabaseName, token: cts.Token).ConfigureAwait(false);
 
                         return new Status.Success(NotUsed.Instance);
                     }
@@ -176,6 +223,23 @@ namespace Akka.Persistence.RavenDb
             return new Status.Failure(new Exception($"Waited too long for indexes to be created."));
         }
 
+        // Probes the database with a cheap request. When it answers, the circuit breaker result is kept,
+        // so a breaker opened by failed writes still reports Degraded.
+        public async Task<PersistenceHealthCheckResult> CheckHealthAsync(PersistenceHealthCheckResult circuitBreakerResult, CancellationToken cancellationToken)
+    {
+        using var cts = GetReadCancellationTokenSource(Configuration.HealthCheckTimeout, cancellationToken);
+        try
+        {
+            await Instance.Maintenance.ForDatabase(DatabaseName).SendAsync(new GetStatisticsOperation(), cts.Token).ConfigureAwait(false);
+            return new PersistenceHealthCheckResult(circuitBreakerResult.Status, $"RavenDB database '{DatabaseName}' is available", Data: circuitBreakerResult.Data);
+        }
+        catch (Exception e)
+        {
+            return new PersistenceHealthCheckResult(PersistenceHealthStatus.Unhealthy,
+                $"RavenDB database '{DatabaseName}' is unavailable", e, circuitBreakerResult.Data);
+        }
+    }
+
         public string GetEventMetadataId(string persistenceId) => $"{EventsMetadataCollection}/{persistenceId}";
 
         public string GetEventPrefix(string persistenceId) => $"{EventsCollection}/{persistenceId}/";
@@ -196,7 +260,9 @@ namespace Akka.Persistence.RavenDb
         {
             _stopTokenSource.Cancel();
             _stopTokenSource.Dispose();
-            Instance?.Dispose();
+
+            if (_ownsStore)
+                Instance?.Dispose();
         }
     }
 
