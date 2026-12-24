@@ -10,6 +10,7 @@ using Akka.Hosting;
 using Akka.RavenDb.Common.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Session;
 using Raven.Client.Http;
 
 namespace Akka.RavenDb.Common.Tests
@@ -50,16 +51,39 @@ namespace Akka.RavenDb.Common.Tests
         }
 
         [Fact]
-        public async Task Application_store_should_be_shared_and_never_disposed()
+        public async Task Application_store_should_give_only_its_connection()
         {
-            using var appStore = new DocumentStore { Urls = [Url], Database = "App" };
+            using var certificate = CreateCertificate();
+            using var appStore = new DocumentStore { Urls = ["https://127.0.0.1:1"], Database = "App", Certificate = certificate };
+            appStore.Conventions.HttpVersion = HttpVersion.Version11;
+            appStore.Conventions.DisableTcpCompression = true;
+            appStore.Conventions.DisableTopologyUpdates = true;
+            appStore.Conventions.HttpClientType = typeof(RavenDbDocumentStoreSpec);
+            appStore.Conventions.CreateHttpClient = handler => new HttpClient(handler);
+            appStore.Conventions.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
+            appStore.Conventions.FindCollectionName = _ => "Everything";
             appStore.Initialize();
             var system = CreateSystem("", new RavenDbDocumentStoreSetup(appStore));
 
-            Assert.Same(appStore, RavenDbDocumentStore.Get(system).Store);
+            var store = RavenDbDocumentStore.Get(system).Store;
+
+            Assert.Equal(appStore.Urls, store.Urls);
+            Assert.Equal("App", store.Database);
+            Assert.Same(certificate, store.Certificate);
+            Assert.Equal(HttpVersion.Version11, store.Conventions.HttpVersion);
+            Assert.True(store.Conventions.DisableTcpCompression);
+            Assert.True(store.Conventions.DisableTopologyUpdates);
+            Assert.Equal(typeof(RavenDbDocumentStoreSpec), store.Conventions.HttpClientType);
+            Assert.Same(appStore.Conventions.CreateHttpClient, store.Conventions.CreateHttpClient);
+
+            Assert.Equal(LoadBalanceBehavior.UseSessionContext, store.Conventions.LoadBalanceBehavior);
+            Assert.Equal(OptimisticConcurrencyMode.None, store.Conventions.OptimisticConcurrencyMode);
+            Assert.Equal("Users", store.Conventions.FindCollectionName(typeof(User)));
 
             await system.Terminate();
+            Assert.True(store.WasDisposed);
             Assert.False(appStore.WasDisposed);
+            Assert.NotEqual(IntPtr.Zero, certificate.Handle);
         }
 
         [Fact]
@@ -137,12 +161,8 @@ namespace Akka.RavenDb.Common.Tests
             var certificatePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
             try
             {
-                using (var rsa = RSA.Create(2048))
-                {
-                    var request = new CertificateRequest("CN=shared-store-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                    using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+                using (var certificate = CreateCertificate())
                     File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx));
-                }
 
                 var system = CreateSystem($$"""akka.ravendb { urls = ["https://127.0.0.1:1"], name = "Akka", certificate-path = "{{certificatePath.Replace("\\", "\\\\")}}" }""");
 
@@ -174,6 +194,15 @@ namespace Akka.RavenDb.Common.Tests
             builder.WithRavenDbStore(appStore);
 
             Assert.Same(appStore, Assert.Single(builder.Setups.OfType<RavenDbDocumentStoreSetup>()).Store);
+        }
+
+        private sealed class User;
+
+        private static X509Certificate2 CreateCertificate()
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=shared-store-test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         }
 
         private static string StoreConfig(string database) => $$"""akka.ravendb { urls = ["{{Url}}"], name = "{{database}}" }""";

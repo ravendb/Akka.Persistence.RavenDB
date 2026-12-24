@@ -3,6 +3,7 @@ using Akka.Actor;
 using Akka.Configuration;
 using Akka.Event;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Conventions;
 using Raven.Client.Documents.Operations.Expiration;
 using Raven.Client.Http;
 
@@ -11,9 +12,9 @@ namespace Akka.RavenDb.Common
     /// <summary>
     /// The one RavenDB document store that the plugins of an actor system share (persistence, lease and discovery).
     /// <para>
-    /// The store is the application's, passed in <see cref="RavenDbDocumentStoreSetup"/> and never disposed here, or it is
-    /// created on first use from the <c>akka.ravendb</c> section (<c>urls</c>, <c>name</c>, <c>certificate-path</c>, <c>http-version</c>,
-    /// <c>disable-tcp-compression</c>) and disposed when the actor system terminates.
+    /// The store is created on first use and disposed when the actor system terminates. Its connection comes from the
+    /// <c>akka.ravendb</c> section (<c>urls</c>, <c>name</c>, <c>certificate-path</c>, <c>http-version</c>,
+    /// <c>disable-tcp-compression</c>), or from the application's store in <see cref="RavenDbDocumentStoreSetup"/>.
     /// </para>
     /// </summary>
     public sealed class RavenDbDocumentStore : IExtension
@@ -37,6 +38,12 @@ namespace Akka.RavenDb.Common
         internal RavenDbDocumentStore(ExtendedActorSystem system)
         {
             _log = Logging.GetLogger(system, typeof(RavenDbDocumentStore));
+            system.RegisterOnTermination(() =>
+            {
+                if (_store is { IsValueCreated: true })
+                    _store.Value.Dispose();
+            });
+
             var config = system.Settings.Config;
             var setup = system.Settings.Setup.Get<RavenDbDocumentStoreSetup>();
             if (setup.HasValue)
@@ -45,7 +52,7 @@ namespace Akka.RavenDb.Common
                     throw new ConfigurationException($"The shared RavenDB store is configured twice: in '{ConfigPath}' and in {nameof(RavenDbDocumentStoreSetup)}");
 
                 var appStore = setup.Value.Store;
-                _store = new Lazy<DocumentStore>(() => appStore);
+                _store = new Lazy<DocumentStore>(() => CreateStore(appStore));
                 return;
             }
 
@@ -64,18 +71,20 @@ namespace Akka.RavenDb.Common
 
             var certificatePath = section.GetString("certificate-path");
 
-            Version? httpVersion = null;
-            if (section.HasPath("http-version") && Version.TryParse(section.GetString("http-version"), out httpVersion) == false)
-                throw new ConfigurationException($"RavenDB setting '{ConfigPath}.http-version' must be a version, for example 1.1");
-
-            bool? disableTcpCompression = section.HasPath("disable-tcp-compression") ? section.GetBoolean("disable-tcp-compression") : null;
-
-            _store = new Lazy<DocumentStore>(() => CreateStore(urls, databaseName, certificatePath, httpVersion, disableTcpCompression));
-            system.RegisterOnTermination(() =>
+            // A setting that is not written keeps the client's own default, which depends on the platform
+            var conventions = new DocumentConventions();
+            if (section.HasPath("http-version"))
             {
-                if (_store.IsValueCreated)
-                    _store.Value.Dispose();
-            });
+                if (Version.TryParse(section.GetString("http-version"), out var httpVersion) == false)
+                    throw new ConfigurationException($"RavenDB setting '{ConfigPath}.http-version' must be a version, for example 1.1");
+
+                conventions.HttpVersion = httpVersion;
+            }
+
+            if (section.HasPath("disable-tcp-compression"))
+                conventions.DisableTcpCompression = section.GetBoolean("disable-tcp-compression");
+
+            _store = new Lazy<DocumentStore>(() => CreateStore(urls, databaseName, LoadCertificate(certificatePath), conventions));
         }
 
         /// <summary>
@@ -147,27 +156,45 @@ namespace Akka.RavenDb.Common
             await store.Maintenance.SendAsync(new ConfigureExpirationOperation(configuration), token).ConfigureAwait(false);
         }
 
-        private static DocumentStore CreateStore(string[] urls, string databaseName, string? certificatePath, Version? httpVersion, bool? disableTcpCompression)
+        // Connects as the application's store does. Its other conventions could change the documents of the plugins, for example their field names
+        private static DocumentStore CreateStore(IDocumentStore appStore)
         {
+            var conventions = new DocumentConventions
+            {
+                HttpVersion = appStore.Conventions.HttpVersion,
+                DisableTcpCompression = appStore.Conventions.DisableTcpCompression,
+                DisableTopologyUpdates = appStore.Conventions.DisableTopologyUpdates,
+                HttpClientType = appStore.Conventions.HttpClientType,
+                CreateHttpClient = appStore.Conventions.CreateHttpClient,
+
+                // The certificate belongs to the application
+                DisposeCertificate = false
+            };
+
+            return CreateStore(appStore.Urls, appStore.Database, appStore.Certificate, conventions);
+        }
+
+        private static DocumentStore CreateStore(string[] urls, string? databaseName, X509Certificate2? certificate, DocumentConventions conventions)
+        {
+            // The persistence plugin pins each persistent actor to one node with the session context
+            conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;
+
             var store = new DocumentStore
             {
                 Urls = urls,
                 Database = databaseName,
-                Certificate = string.IsNullOrWhiteSpace(certificatePath)
-                    ? null
-                    : new X509Certificate2(certificatePath, Environment.GetEnvironmentVariable(CertificatePasswordVariable))
+                Certificate = certificate,
+                Conventions = conventions
             };
 
-            // The client's own defaults depend on the platform
-            if (httpVersion != null)
-                store.Conventions.HttpVersion = httpVersion;
-
-            if (disableTcpCompression != null)
-                store.Conventions.DisableTcpCompression = disableTcpCompression.Value;
-
-            // The persistence plugin pins each persistent actor to one node with the session context
-            store.Conventions.LoadBalanceBehavior = LoadBalanceBehavior.UseSessionContext;
             return (DocumentStore)store.Initialize();
+        }
+
+        private static X509Certificate2? LoadCertificate(string? certificatePath)
+        {
+            return string.IsNullOrWhiteSpace(certificatePath)
+                ? null
+                : new X509Certificate2(certificatePath, Environment.GetEnvironmentVariable(CertificatePasswordVariable));
         }
     }
 }

@@ -51,7 +51,7 @@ namespace Akka.RavenDb.Common.Tests
             Assert.Equal(configuration, await GetExpirationAsync(store));
         }
 
-        public static TheoryData<string, Action<AkkaConfigurationBuilder, DocumentStore>> HostingConfigurations => new()
+        public static TheoryData<string, Action<AkkaConfigurationBuilder, IDocumentStore>> HostingConfigurations => new()
         {
             { "connection", (builder, store) => builder.WithRavenDbStore(store.Urls, store.Database) },
             { "application store", (builder, store) => builder.WithRavenDbStore(store) },
@@ -60,11 +60,11 @@ namespace Akka.RavenDb.Common.Tests
 
         [Theory]
         [MemberData(nameof(HostingConfigurations))]
-        public async Task Hosting_should_enable_expiration_before_the_host_is_started(string storeFrom, Action<AkkaConfigurationBuilder, DocumentStore> configure)
+        public async Task Hosting_should_enable_expiration_before_the_host_is_started(string storeFrom, Action<AkkaConfigurationBuilder, IDocumentStore> configure)
         {
             using var store = GetDocumentStore();
             using var host = new HostBuilder()
-                .ConfigureServices(services => services.AddAkka("expiration-spec", builder => configure(builder, (DocumentStore)store)))
+                .ConfigureServices(services => services.AddAkka("expiration-spec", builder => configure(builder, store)))
                 .Build();
 
             await host.StartAsync();
@@ -97,7 +97,7 @@ namespace Akka.RavenDb.Common.Tests
             => $$"""akka.ravendb { urls = ["{{url}}"], name = "{{database}}" }""";
 
         private static ActorSystem CreateSystem(IDocumentStore store)
-            => ActorSystem.Create("expiration-spec", BootstrapSetup.Create().And(new RavenDbDocumentStoreSetup((DocumentStore)store)));
+            => ActorSystem.Create("expiration-spec", BootstrapSetup.Create().And(new RavenDbDocumentStoreSetup(store)));
 
         private static async Task<ExpirationConfiguration?> GetExpirationAsync(IDocumentStore store)
             => (await store.Maintenance.Server.SendAsync(new GetDatabaseRecordOperation(store.Database))).Expiration;

@@ -48,14 +48,15 @@ namespace Akka.RavenDb.Common.Hosting
         }
 
         /// <summary>
-        /// Shares a store that the application created. The application initializes the store and disposes it after
-        /// the actor system terminates; the plugins never dispose it.
+        /// Configures the shared store with the connection of a store that the application created (see <see cref="RavenDbDocumentStoreSetup"/>).
+        /// The application's other conventions and event handlers do not apply to the shared store.
+        /// The application disposes its store after the actor system terminates: the shared store uses the same certificate object.
         /// Document expiration is enabled on its default database when the application starts, unless it is already enabled.
         /// </summary>
         /// <param name="builder">The builder instance being configured.</param>
-        /// <param name="store">The initialized store.</param>
+        /// <param name="store">The application's store.</param>
         /// <returns>The same <see cref="AkkaConfigurationBuilder"/> instance originally passed in.</returns>
-        public static AkkaConfigurationBuilder WithRavenDbStore(this AkkaConfigurationBuilder builder, DocumentStore store)
+        public static AkkaConfigurationBuilder WithRavenDbStore(this AkkaConfigurationBuilder builder, IDocumentStore store)
             => builder.AddSetup(new RavenDbDocumentStoreSetup(store)).WithRavenDbStore();
     }
 }

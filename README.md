@@ -306,15 +306,18 @@ akka.ravendb {
 
 The store is created on first use and disposed when the actor system terminates.
 
-To share a store that the application created, pass it with `WithRavenDbStore(documentStore)`, or without _Akka.Hosting_:
+To use the connection of a store that the application created, pass it with `WithRavenDbStore(documentStore)`, or without _Akka.Hosting_:
 
 ```csharp
 var setup = BootstrapSetup.Create().WithConfig(config).And(new RavenDbDocumentStoreSetup(documentStore));
 var system = ActorSystem.Create("my-system", setup);
 ```
 
-The application initializes this store, and disposes it after the actor system terminates. Its conventions are not changed, so pass a
-store to use conventions that have no setting in `akka.ravendb`.
+The shared store takes the connection of this store: its URLs, database, certificate and these conventions: `HttpVersion`,
+`DisableTcpCompression`, `DisableTopologyUpdates`, `HttpClientType` and `CreateHttpClient`. Its other conventions (such as serialization) and
+its event handlers do not apply to the shared store. When the connection needs a request header (`OnBeforeRequest`) or an `HttpVersionPolicy`,
+set it in `CreateHttpClient`, with a `DelegatingHandler`.
+The application disposes its store after the actor system terminates: the shared store uses the same certificate object.
 
 ### Document expiration
 
@@ -348,9 +351,6 @@ The journal and the snapshot store use the shared store in two cases:
 When `urls` or `name` is set and the second case does not apply, the journal or the snapshot store creates its own store.
 When neither is set, the plugin uses the conventions of the shared store. It fails to start when it sets `ModifyDocumentConventions`, or an
 `http-version` or `disable-tcp-compression` that differs from the shared store.
-
-A store created by the application must use `LoadBalanceBehavior.UseSessionContext`, no optimistic concurrency and the default
-collection names to be shared with persistence.
 
 **Upgrading:** persistence without `urls` and `name` used the `AkkaStorage` database on `http://localhost:8080`. With a shared store it uses
 the database of that store. To keep the existing events, set `name = "AkkaStorage"` in the journal and snapshot store sections.
