@@ -4,6 +4,17 @@ Akka.Persistence.RavenDB is a persistence plugin for Akka.NET that integrates Ra
 It allows persisting journal events and snapshots of your Akka.NET actors to a RavenDB database.  
 Querying is supported through the Akka.Persistence query interface, with RavenDB serving as the underlying storage engine.  
 
+The integration is split into the following packages:
+
+| Package | Description |
+|---|---|
+| `Akka.Persistence.RavenDB` | Journal, snapshot store and persistence queries |
+| `Akka.Persistence.RavenDB.Hosting` | _Akka.Hosting_ support for the persistence plugin |
+| `Akka.Coordination.RavenDB` | Lease, for example for Cluster Singleton and Cluster Sharding |
+| `Akka.Discovery.RavenDB` | Service discovery, for example for Cluster Bootstrap |
+| `Akka.RavenDB.Common` | The shared document store. Installed automatically with the packages above |
+| `Akka.RavenDB.Common.Hosting` | _Akka.Hosting_ support for the shared document store |
+
 ## Configuration
 
 To activate and use the Akka.Persistence.RavenDB plugin, you have the following configuration options:
